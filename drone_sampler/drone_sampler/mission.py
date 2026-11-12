@@ -5,7 +5,7 @@ States:
 
 Each state outputs a reference for BOTH tasks:
   tip:  (p_des, v_des)      primary task
-  base: (base_des[4])       secondary task (x, y, z, yaw hover target)
+  base: (base_des[6])       secondary task (x, y, z, yaw, pitch, roll target)
 
 Transitions are event-driven (tip error < tol, dwell time reached, sample collected),
 not a fixed timeline -> if the controller lags, the mission waits.
@@ -40,6 +40,6 @@ class Mission:
     def update(self, t, tip_pos, tip_err):
         """Return (p_des, v_des, base_des). TODO(Felix): implement all states."""
         # v0 placeholder: hold a hover above home with the arm hanging down
-        base = np.array([self.home[0], self.home[1], self.cruise_z, 0.0])
+        base = np.array([self.home[0], self.home[1], self.cruise_z, 0.0, 0.0, 0.0])
         tip = base[:3] + np.array([0.0, 0.0, -0.63])
         return tip, np.zeros(3), base

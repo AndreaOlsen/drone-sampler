@@ -1,9 +1,11 @@
 """Task-priority differential IK: the "two tasks at once" part.
 
-  q = [x, y, z, yaw | arm_yaw, arm_shoulder, arm_elbow]      (n = 7)
+  q = [x, y, z, yaw, pitch, roll | arm_yaw, arm_shoulder, arm_elbow]   (n = 9)
 
   Task 1 (primary, 3D):   sampler tip position  p_tip(q)  -> p_des(t)
-  Task 2 (secondary, 4D): drone hover pose      q_base    -> base_des(t)
+  Task 2 (secondary, 6D): drone pose            q_base    -> base_des(t)
+                          (roll/pitch targets = 0 for level hover, or the
+                           tilt from differential flatness during transit)
 
   qdot = J1^+ (v1_des + lam*e1)  +  N1 * J2^+ (v2_des + lam*e2)
   N1   = I - J1^+ J1             (null space of the primary task)
@@ -27,9 +29,10 @@ class TaskPriorityIK:
         self.lam = lam          # error-feedback gain [1/s]
         self.gamma = gamma      # damping
         n = chain.dofs
-        # Task 2 Jacobian: selects the 4 virtual base joints
-        self.J2 = np.zeros((4, n))
-        self.J2[:, :4] = np.eye(4)
+        # Task 2 Jacobian: selects the 6 virtual base joints
+        self.nb = 6
+        self.J2 = np.zeros((self.nb, n))
+        self.J2[:, :self.nb] = np.eye(self.nb)
 
     def step(self, q, dt, p_des, v_des, base_des, base_vdes=None):
         """One control step. Returns new q and diagnostics."""
@@ -40,9 +43,9 @@ class TaskPriorityIK:
         qdot = J1p @ (v_des + self.lam * e1)
 
         # ---- Secondary task (hover) in the null space of the primary ----
-        # TODO(Alya): wrap yaw error to [-pi, pi]
-        base_vdes = np.zeros(4) if base_vdes is None else base_vdes
-        e2 = base_des - q[:4]
+        # TODO(Alya): wrap yaw error (index 3) to [-pi, pi]
+        base_vdes = np.zeros(self.nb) if base_vdes is None else base_vdes
+        e2 = base_des - q[:self.nb]
         N1 = np.eye(self.chain.dofs) - J1p @ J1
         qdot += N1 @ (self.J2.T @ (base_vdes + self.lam * e2))   # J2^+ = J2^T here
 

@@ -7,12 +7,12 @@ to base and lands. All of it runs in closed loop with Jacobian-based IK in RViz.
 pre-scripted joint animation.
 
 ## What makes it "proper robotics" (and not a sequence of steps)
-1. **One kinematic chain, 7 DOF.** 4 virtual base joints (x, y, z, yaw) model the quadrotor's
-   flat outputs. 3 arm joints (yaw, shoulder, elbow) carry the sampler.
+1. **One kinematic chain, 9 DOF.** 6 virtual base joints (x, y, z, yaw, pitch, roll) give the
+   drone a full 6-DOF free-flying pose. 3 arm joints (yaw, shoulder, elbow) carry the sampler.
 2. **Closed-loop differential IK** every 10 ms: `qdot = J⁺(v_des + λe)`. The error feedback
    pulls the system back onto the path.
 3. **Task priority / redundancy.** Primary task: sampler tip position (3D). Secondary task: drone
-   hover pose (4D), projected into the primary null space `N = I − J⁺J`. With 7 DOF and 3 + 4
+   pose (6D: position, yaw, and level roll/pitch), projected into the primary null space `N = I − J⁺J`. With 9 DOF and 3 + 6
    task dimensions, the secondary task only gives way when it has to. That gives the "two tasks
    at once".
 4. **Event-driven mission FSM.** A transition fires when a condition is met (e.g. tip error < 1 cm).
@@ -24,13 +24,14 @@ pre-scripted joint animation.
 ## Model facts (for the report)
 | | Real quadrotor | Our model |
 |---|---|---|
-| Configuration DOF | 6 (SE(3)) + 3 arm = 9 | 4 virtual (x, y, z, ψ) + 3 arm = **7** |
-| Inputs | 4 rotor speeds (thrust + 3 torques) + 3 arm torques | 7 joint velocities `qdot` |
-| Outputs | Pose of body, tip position | Tip position p(q) ∈ R³, hover pose ∈ R⁴ |
+| Configuration DOF | 6 (SE(3)) + 3 arm = 9 | 6 virtual (x, y, z, ψ, θ, φ) + 3 arm = **9** |
+| Inputs | 4 rotor speeds (thrust + 3 torques) + 3 arm torques = 7 (underactuated) | 9 joint velocities `qdot` |
+| Outputs | Pose of body, tip position | Tip position p(q) ∈ R³, drone pose ∈ R⁶ |
 | Aerodynamics | Thrust/drag, rotor wash, ground effect | **Not modelled** (kinematic). Stretch: tilt from differential flatness |
 
-Roll and pitch are not independent. They follow from the commanded horizontal acceleration. That
-is why x, y, z, yaw are enough for a kinematic model.
+A real quadrotor can't set roll and pitch independently: they follow from the commanded horizontal
+acceleration. So the secondary task holds roll/pitch at 0 when hovering, or at the
+differential-flatness tilt during transit (Felix's stretch task).
 
 ## Work split (≈ equal)
 
@@ -67,5 +68,5 @@ is why x, y, z, yaw are enough for a kinematic model.
 
 ## Interfaces (agree on these, then work independently)
 - `KinematicChain.fkin(q) -> (p, R, Jv, Jw)`, with q ordered as `chain.names`
-- `Mission.update(t, tip_pos, tip_err) -> (p_des, v_des, base_des[4])`
+- `Mission.update(t, tip_pos, tip_err) -> (p_des, v_des, base_des[6])`
 - `TaskPriorityIK.step(q, dt, p_des, v_des, base_des) -> (q_new, info)`

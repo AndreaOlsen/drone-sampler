@@ -2,7 +2,7 @@
 
 Loop @100 Hz:
   1. mission.update()      -> tip + hover references
-  2. ik.step()             -> new joint vector q (7)
+  2. ik.step()             -> new joint vector q (9)
   3. publish JointState    -> robot_state_publisher -> TF -> RViz
   4. publish MarkerArray   -> samples (green = collected)
 
@@ -41,7 +41,7 @@ class SamplerNode(Node):
         self.mission = Mission(samples)
         self.q = np.zeros(self.chain.dofs)
         self.q[2] = 0.19          # sitting on skids
-        self.q[6] = 2.4           # elbow folded for takeoff
+        self.q[8] = 2.4           # elbow folded for takeoff
         self.t, self.dt = 0.0, 1.0 / RATE
         self.err = 0.0
 
