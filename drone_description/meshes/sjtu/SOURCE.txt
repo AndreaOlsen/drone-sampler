@@ -1,0 +1,3 @@
+quadrotor_4.dae / .stl from https://github.com/NovoG93/sjtu_drone (ros2 branch),
+sjtu_drone_description/models/sjtu_drone. GPL-3.0, see LICENSE in this folder.
+Only the mesh is used: no Gazebo plugins, no dependency on their package.

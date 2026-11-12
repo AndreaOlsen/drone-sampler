@@ -20,10 +20,14 @@ cd ~/ros2_ws && colcon build --symlink-install && source install/setup.bash
 
 ## Run
 ```bash
-ros2 launch drone_description view.launch.py   # inspect model, move joints with sliders
-ros2 launch drone_sampler demo.launch.py        # full mission
+ros2 launch drone_description view.launch.py              # inspect model, move joints with sliders
+ros2 launch drone_description view.launch.py body:=sjtu   # same, with the sjtu_drone body mesh
+ros2 launch drone_sampler demo.launch.py [body:=sjtu]      # full mission
 python3 -m pytest src/drone-sampler/drone_sampler/test   # kinematics + IK tests
 ```
+
+No Gazebo needed. RViz only uses the URDF + mesh.
+`body:=sjtu` uses the body mesh from [sjtu_drone](https://github.com/NovoG93/sjtu_drone) (GPL-3, credited in `drone_description/meshes/sjtu/SOURCE.txt`); kinematics are identical for both bodies.
 
 ## Using the URDF from your own package
 ```python

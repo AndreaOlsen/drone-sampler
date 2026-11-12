@@ -11,8 +11,16 @@ from drone_sampler.ik_controller import TaskPriorityIK        # noqa: E402
 URDF = os.path.join(HERE, "..", "..", "drone_description", "urdf", "drone_sampler.urdf.xacro")
 
 
-def chain():
-    return KinematicChain(xacro.process_file(URDF).toxml(), "world", "sampler_tip")
+def chain(body="simple"):
+    return KinematicChain(xacro.process_file(URDF, mappings={"body": body}).toxml(), "world", "sampler_tip")
+
+
+def test_sjtu_body_same_kinematics():
+    a, b = chain("simple"), chain("sjtu")
+    q = np.linspace(-0.5, 0.5, 7)
+    assert a.names == b.names
+    assert np.allclose(a.fkin(q)[0], b.fkin(q)[0])
+    assert "quadrotor_4.dae" in xacro.process_file(URDF, mappings={"body": "sjtu"}).toxml()
 
 
 def test_dofs():

@@ -14,6 +14,8 @@
 -->
 <robot name="drone_sampler" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
+  <!-- body:=simple (primitive shapes)  |  body:=sjtu (sjtu_drone mesh, RViz only, no Gazebo) -->
+  <xacro:arg name="body" default="simple"/>
   <xacro:property name="pi" value="3.141592653589793"/>
   <xacro:include filename="drone_body.xacro"/>
   <xacro:include filename="arm.xacro"/>
@@ -52,7 +54,7 @@
   </joint>
 
   <!-- ===== Drone body (visual only; 4 props are fixed visuals) ===== -->
-  <xacro:drone_body/>
+  <xacro:drone_body body="$(arg body)"/>
 
   <!-- ===== 3-DOF arm + sampler, hung under the body ===== -->
   <xacro:sampler_arm parent="base_link"/>
