@@ -1,0 +1,75 @@
+<?xml version="1.0"?>
+<!-- Simple primitive-geometry quadrotor (no external meshes, no license issues).
+     To use a nicer mesh, swap the hub visual for e.g. sjtu_drone's quadrotor_4.dae (GPL-3). -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:property name="arm_len" value="0.22"/>   <!-- hub centre to rotor centre [m] -->
+  <xacro:property name="prop_r"  value="0.10"/>
+  <xacro:property name="leg_h"   value="0.15"/>
+
+  <xacro:macro name="rotor" params="name x y">
+    <link name="${name}_boom">
+      <visual>
+        <origin xyz="${x/2} ${y/2} 0" rpy="0 ${pi/2} ${atan2(y, x)}"/>
+        <geometry><cylinder radius="0.012" length="${arm_len}"/></geometry>
+        <material name="dark"/>
+      </visual>
+    </link>
+    <joint name="${name}_boom_joint" type="fixed">
+      <parent link="base_link"/><child link="${name}_boom"/>
+    </joint>
+    <link name="${name}_prop">
+      <visual>
+        <geometry><cylinder radius="${prop_r}" length="0.005"/></geometry>
+        <material name="prop"/>
+      </visual>
+    </link>
+    <joint name="${name}_prop_joint" type="fixed">
+      <parent link="base_link"/><child link="${name}_prop"/>
+      <origin xyz="${x} ${y} 0.03"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="drone_body">
+    <link name="base_link">
+      <visual>
+        <geometry><box size="0.16 0.16 0.06"/></geometry>
+        <material name="orange"/>
+      </visual>
+      <inertial>
+        <mass value="1.5"/>
+        <inertia ixx="0.03" iyy="0.03" izz="0.05" ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+    </link>
+
+    <xacro:property name="d" value="${arm_len*0.7071}"/>
+    <xacro:rotor name="rotor_fl" x="${ d}" y="${ d}"/>
+    <xacro:rotor name="rotor_fr" x="${ d}" y="${-d}"/>
+    <xacro:rotor name="rotor_bl" x="${-d}" y="${ d}"/>
+    <xacro:rotor name="rotor_br" x="${-d}" y="${-d}"/>
+
+    <!-- landing skids -->
+    <link name="skids">
+      <visual>
+        <origin xyz="0 0.09 ${-leg_h/2}"/>
+        <geometry><box size="0.02 0.02 ${leg_h}"/></geometry><material name="grey"/>
+      </visual>
+      <visual>
+        <origin xyz="0 -0.09 ${-leg_h/2}"/>
+        <geometry><box size="0.02 0.02 ${leg_h}"/></geometry><material name="grey"/>
+      </visual>
+      <visual>
+        <origin xyz="0 0.09 ${-leg_h}"/>
+        <geometry><box size="0.26 0.02 0.02"/></geometry><material name="grey"/>
+      </visual>
+      <visual>
+        <origin xyz="0 -0.09 ${-leg_h}"/>
+        <geometry><box size="0.26 0.02 0.02"/></geometry><material name="grey"/>
+      </visual>
+    </link>
+    <joint name="skids_joint" type="fixed">
+      <parent link="base_link"/><child link="skids"/>
+      <origin xyz="0 0 -0.03"/>
+    </joint>
+  </xacro:macro>
+</robot>

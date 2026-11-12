@@ -1,0 +1,60 @@
+<?xml version="1.0"?>
+<!--
+  Aerial sampler: quadrotor + 3-DOF arm + sampler tip.
+
+  Kinematic model (7 DOF total):
+    world > x > y > z > yaw > base_link              (4 virtual "flat output" joints of the drone)
+    base_link > arm_yaw > arm_shoulder > arm_elbow > sampler_tip   (3 real arm joints)
+
+  Why virtual joints: a quadrotor has 6-DOF pose but only 4 independent inputs
+  (collective thrust + 3 torques). Position (x,y,z) and yaw are its differentially
+  flat outputs; roll/pitch are slaved to horizontal acceleration. Modelling the base
+  as x,y,z,yaw joints lets the whole system be ONE kinematic chain (FK + Jacobian),
+  which is exactly what the task-priority IK needs.
+-->
+<robot name="drone_sampler" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:property name="pi" value="3.141592653589793"/>
+  <xacro:include filename="drone_body.xacro"/>
+  <xacro:include filename="arm.xacro"/>
+
+  <material name="dark"><color rgba="0.15 0.15 0.18 1"/></material>
+  <material name="orange"><color rgba="0.95 0.45 0.10 1"/></material>
+  <material name="grey"><color rgba="0.6 0.6 0.65 1"/></material>
+  <material name="prop"><color rgba="0.2 0.6 0.9 0.6"/></material>
+  <material name="red"><color rgba="0.9 0.1 0.1 1"/></material>
+
+  <link name="world"/>
+
+  <!-- ===== Virtual floating base: x, y, z, yaw ===== -->
+  <link name="base_x"/>
+  <link name="base_y"/>
+  <link name="base_z"/>
+
+  <joint name="base_x_joint" type="prismatic">
+    <parent link="world"/><child link="base_x"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-20" upper="20" effort="100" velocity="3"/>
+  </joint>
+  <joint name="base_y_joint" type="prismatic">
+    <parent link="base_x"/><child link="base_y"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-20" upper="20" effort="100" velocity="3"/>
+  </joint>
+  <joint name="base_z_joint" type="prismatic">
+    <parent link="base_y"/><child link="base_z"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="0" upper="10" effort="100" velocity="2"/>
+  </joint>
+  <joint name="base_yaw_joint" type="continuous">
+    <parent link="base_z"/><child link="base_link"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <!-- ===== Drone body (visual only; 4 props are fixed visuals) ===== -->
+  <xacro:drone_body/>
+
+  <!-- ===== 3-DOF arm + sampler, hung under the body ===== -->
+  <xacro:sampler_arm parent="base_link"/>
+
+</robot>

@@ -1,0 +1,68 @@
+<?xml version="1.0"?>
+<!-- 3-DOF arm (yaw - pitch - pitch) hanging below the drone, with a sampler tube.
+     Zero configuration = arm pointing straight down. Reach below hub ~0.61 m. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:property name="l1" value="0.25"/>   <!-- upper arm -->
+  <xacro:property name="l2" value="0.25"/>   <!-- forearm   -->
+  <xacro:property name="ls" value="0.06"/>   <!-- sampler   -->
+
+  <xacro:macro name="sampler_arm" params="parent">
+
+    <!-- J1: yaw of the whole arm about body z -->
+    <link name="arm_mount">
+      <visual><geometry><cylinder radius="0.03" length="0.03"/></geometry><material name="grey"/></visual>
+    </link>
+    <joint name="arm_yaw" type="revolute">
+      <parent link="${parent}"/><child link="arm_mount"/>
+      <origin xyz="0 0 -0.05"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${-pi}" upper="${pi}" effort="5" velocity="3"/>
+    </joint>
+
+    <!-- J2: shoulder pitch -->
+    <link name="upper_arm">
+      <visual>
+        <origin xyz="0 0 ${-l1/2}"/>
+        <geometry><cylinder radius="0.015" length="${l1}"/></geometry><material name="dark"/>
+      </visual>
+    </link>
+    <joint name="arm_shoulder" type="revolute">
+      <parent link="arm_mount"/><child link="upper_arm"/>
+      <origin xyz="0 0 -0.02"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="${-pi/2}" upper="${pi/2}" effort="5" velocity="3"/>
+    </joint>
+
+    <!-- J3: elbow pitch -->
+    <link name="forearm">
+      <visual>
+        <origin xyz="0 0 ${-l2/2}"/>
+        <geometry><cylinder radius="0.012" length="${l2}"/></geometry><material name="dark"/>
+      </visual>
+    </link>
+    <joint name="arm_elbow" type="revolute">
+      <parent link="upper_arm"/><child link="forearm"/>
+      <origin xyz="0 0 ${-l1}"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="-2.6" upper="2.6" effort="5" velocity="3"/>
+    </joint>
+
+    <!-- Sampler tube (fixed) + tip frame used as the task frame -->
+    <link name="sampler">
+      <visual>
+        <origin xyz="0 0 ${-ls/2}"/>
+        <geometry><cylinder radius="0.02" length="${ls}"/></geometry><material name="red"/>
+      </visual>
+    </link>
+    <joint name="sampler_joint" type="fixed">
+      <parent link="forearm"/><child link="sampler"/>
+      <origin xyz="0 0 ${-l2}"/>
+    </joint>
+    <link name="sampler_tip"/>
+    <joint name="sampler_tip_joint" type="fixed">
+      <parent link="sampler"/><child link="sampler_tip"/>
+      <origin xyz="0 0 ${-ls}"/>
+    </joint>
+  </xacro:macro>
+</robot>
