@@ -69,7 +69,8 @@ u = [v_B, w_B, qdot_arm]          J_tip = [[I, -[p_tip - p_B]x, R_B Jv_arm],
 from drone_sampler.controller import Controller, Refs
 ctrl = Controller(urdf_xml, "config/controller.yaml", W=None)   # W: (6+n) weights, order [v_B, w_B, qdot]
 state, diag = ctrl.step(t, dt, Refs(p_tip=..., v_tip=..., p_B=..., v_B=..., R_B=..., w_B=..., q_goal=...))
-# state: p_B, R_B, T_B, q  |  diag: sigma_min, cond, u_min, qdot_norm, qdot_cmd_arm_norm, e1, e2, e3, gamma, scale, saturated
+# state: p_B, R_B, T_B, q  |  diag: sigma_min, cond, u_min, qdot_norm, qdot_cmd_arm_norm, e1, e2, e3, gamma, scale,
+#                                  saturated, tau_arm, base_wrench (statics for cfg sampling_force)
 ```
 Only `p_tip` and `p_B` are required. Velocities default to 0, `R_B` defaults to level, and `q_goal` defaults to the config posture.
 
@@ -93,5 +94,6 @@ ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]
 - (a) target out of reach (elbow singularity)
 - (b) tip crossing the arm-yaw axis (shoulder singularity)
 - (c) drone pitched through 90 deg: frozen Euler fictitious-joint model (`experiments/models/drone_sampler_euler.urdf`) vs. the T-matrix model (gimbal lock)
+- (d) force duality `tau = J^T F` (`ctrl.static_torques(F, M)`): velocity vs. force ellipses, and the arm torque for `sampling_force` over the demo mission
 
 Each compares pinv / damped / priority (restricted) / priority (notes' projected).
