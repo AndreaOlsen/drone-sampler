@@ -1,4 +1,6 @@
-"""Inspect the model: RViz + slider GUI for all 7 joints.
+"""Inspect the model: RViz + slider GUI for the arm joints.
+   The URDF root is base_link (the drone pose lives in a transform, not in joints),
+   so a static world -> base_link transform puts the drone 1 m above the grid.
    ros2 launch drone_description view.launch.py              # simple body
    ros2 launch drone_description view.launch.py body:=sjtu   # sjtu_drone mesh body
 """
@@ -19,6 +21,8 @@ def nodes(context):
     return [
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              parameters=[{"robot_description": urdf}]),
+        Node(package="tf2_ros", executable="static_transform_publisher",
+             arguments=["--z", "1.0", "--frame-id", "world", "--child-frame-id", "base_link"]),
         Node(package="joint_state_publisher_gui", executable="joint_state_publisher_gui"),
         Node(package="rviz2", executable="rviz2", arguments=["-d", os.path.join(share, "rviz", "view.rviz")]),
     ]
