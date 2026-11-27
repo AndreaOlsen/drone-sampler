@@ -121,14 +121,15 @@ def svd_inverse(J, method="damped", eps=0.08, gamma0=0.08):
     k = len(S)
     s_min = S[-1] if k else 0.0
     s_max = S[0] if k else 0.0
+    tiny = 1e-9 * max(1.0, s_max)          # numerical rank cut-off (rounding noise = 0)
     if method == "pinv":
         gamma = 0.0
-        tiny = 1e-9 * max(1.0, s_max)
         Sd = np.array([1.0 / s if s > tiny else 0.0 for s in S])
     elif method == "damped":
-        gamma = adaptive_gamma(s_min, eps, gamma0)
+        # an all-zero matrix (e.g. a task whose null space is empty) has nothing to damp
+        gamma = adaptive_gamma(s_min, eps, gamma0) if s_max > tiny else 0.0
         Sd = S / (S ** 2 + gamma ** 2) if gamma > 0 else \
-            np.array([1.0 / s if s > 1e-12 else 0.0 for s in S])
+            np.array([1.0 / s if s > tiny else 0.0 for s in S])
     else:
         raise ValueError(method)
     Jinv = Vt[:k].T @ np.diag(Sd) @ U[:, :k].T
