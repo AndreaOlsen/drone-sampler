@@ -137,9 +137,11 @@ def plot_scenario(name, title, logs, smin_label, extra_note=""):
             y = np.maximum(lg_["data"][key], 1e-12) if lg else lg_["data"][key]
             ax.plot(lg_["data"]["t"], y, color=lg_["color"], lw=1.8, label=lab)
         style(ax, ttl, yl, lg)
-    axs[0, 0].legend(fontsize=8, frameon=False, loc="lower right")
+    # one legend row below the panels, outside the axes (no corner of the tip-error panel is empty)
+    fig.legend(*axs[0, 0].get_legend_handles_labels(), loc="upper left", bbox_to_anchor=(0.01, -0.005), ncol=len(logs),
+               fontsize=9, frameon=False)
     if extra_note:
-        fig.text(0.01, -0.01, extra_note, fontsize=8.5, color=INK2, ha="left", va="top")
+        fig.text(0.01, -0.05, extra_note, fontsize=8.5, color=INK2, ha="left", va="top")  # below legend row
     fig.savefig(os.path.join(FIG, f"{name}.png"), dpi=150, bbox_inches="tight")
     plt.close(fig)
 
@@ -207,7 +209,7 @@ def force_duality_figure(u):
     V, Fc, ARM = "#257de0", "#f47230", "#555555"
     configs = [("bent (posture)", [0.0, 0.4, -1.6]), ("reaching", [0.0, -0.3, -0.6]),
                ("almost stretched", [0.0, -0.9, -0.05])]
-    fig = plt.figure(figsize=(15, 6.5), constrained_layout=True)
+    fig = plt.figure(figsize=(15, 5.6), constrained_layout=True)
     gs = fig.add_gridspec(2, 2, width_ratios=[1.1, 1.4])
     ax = fig.add_subplot(gs[:, 0])
     th = np.linspace(0, 2 * np.pi, 200)
@@ -234,6 +236,7 @@ def force_duality_figure(u):
                     f"{1 / s[1]:.0f} N per Nm)", fontsize=8, color=Fc, ha="center")
         ax.text(dx, 0.1, f"{name}\nsigma = {s[0]:.2f} / {s[1]:.3f}", ha="center", fontsize=8.5, color=INK)
     ax.set_aspect("equal")
+    ax.set_anchor("N")                                 # top-align: no empty band above
     ax.set_xlim(-0.4, 2.45)
     ax.set_ylim(-1.0, 0.3)
     style(ax, "tau = J^T F: where the arm can't move, it holds force for free",
@@ -269,10 +272,10 @@ def force_duality_figure(u):
         style(a, ttl, yl, lg)
         if i == 1:
             a.legend(fontsize=8, frameon=False, loc="center left")
-    fig.text(0.42, -0.03, "Along u_min the torque is 5 N x sigma_min -> 0 at the singularity (the load goes "
+    fig.text(0.01, -0.01, "Along u_min the torque is 5 N x sigma_min -> 0 at the singularity (the load goes "
              "through the straight links); in the demo the\nsingularity margin stops the arm at sigma_min ~ 0.024, "
              "so it bottoms out at ~0.12 Nm. A vertical push is NOT along u_min when the arm is stretched\n"
-             "diagonally, so its lever arm, and the torque, grow.", fontsize=8, color=INK2)
+             "diagonally, so its lever arm, and the torque, grow.", fontsize=8, color=INK2, va="top")
     fig.suptitle("(c) Force duality on the same Jacobian", x=0.01, ha="left", fontsize=13, color=INK)
     fig.savefig(os.path.join(FIG, "c_force_duality.png"), dpi=150, bbox_inches="tight")
     plt.close(fig)
