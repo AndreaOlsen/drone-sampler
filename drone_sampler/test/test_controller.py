@@ -202,3 +202,22 @@ def test_config_rejects_typos():
         Controller(URDF, dict(lamda=3.0))
     with pytest.raises(KeyError):
         Controller(URDF, dict(posture=dict(arm_wrist=0.0)))
+
+
+def test_force_duality_virtual_work_and_singular_direction():
+    """tau = J^T F: virtual work matches, and |tau| = sigma_i for F along u_i."""
+    c, rng = make(), np.random.default_rng(3)
+    for _ in range(10):
+        c.state = State(rng.normal(size=3), exp_so3(rng.normal(size=3), 1.0), rng.uniform(-1, 1, 3))
+        F, M, u = rng.normal(size=3), rng.normal(size=3), rng.normal(size=c.N)
+        wB, tau = c.static_torques(F, M)
+        _, _, J = c.fkin()
+        assert np.isclose(np.r_[wB, tau] @ u, np.r_[F, M] @ (J @ u))
+    # nearly stretched arm: unit force along u_min needs |tau| = sigma_min ~ 0
+    c.state = State(HOVER.copy(), np.eye(3), np.array([0.0, 0.3, 1e-3]))
+    _, _, J = c.fkin()
+    U, S, _ = np.linalg.svd(J[:3, 6:])
+    _, t_min = c.static_torques(U[:, -1])
+    _, t_max = c.static_torques(U[:, 0])
+    assert np.isclose(np.linalg.norm(t_min), S[-1]) and np.isclose(np.linalg.norm(t_max), S[0])
+    assert np.linalg.norm(t_min) < 1e-3 < 0.1 < np.linalg.norm(t_max)

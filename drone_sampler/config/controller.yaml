@@ -19,6 +19,7 @@ controller:
     arm_shoulder: 0.4
     arm_elbow: -1.6
   wrist_joints: []
+  sampling_force: [0.0, 0.0, -5.0]   # N, pushed into the ground by the tip (torque diagnostics)
   tuck:                        # folded arm for takeoff / transit / landing (tip 14 cm below body)
     arm_yaw: 0.0
     arm_shoulder: 0.25

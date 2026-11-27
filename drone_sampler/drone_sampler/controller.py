@@ -203,6 +203,8 @@ class Diagnostics:
     qdot_cmd_arm_norm: float = 0.0   # |qdot| the IK asked for, before velocity scaling
     scale: float = 1.0            # velocity scaling factor (1 = no limit active)
     saturated: list = None        # arm joints clamped at a position limit
+    tau_arm: np.ndarray = None    # arm torques holding cfg.sampling_force at the tip (J^T F)
+    base_wrench: np.ndarray = None  # [force; moment] the drone must supply for that force
 
 
 # ----------------------------------------------------------------------------------------
@@ -226,6 +228,7 @@ DEFAULTS = dict(
     w_B_max=2.0,                 # drone angular speed limit [rad/s]
     posture={},                  # arm posture goal by joint name; missing -> mid-range
     tuck={},                     # folded arm posture for takeoff/transit/landing (demo)
+    sampling_force=[0.0, 0.0, -5.0],  # force the tip exerts on the ground [N] (diagnostics)
     wrist_joints=[],             # names of wrist joints (informational, for 6-DOF arms)
 )
 
@@ -354,6 +357,20 @@ class Controller:
                 J[:, :6] = 0.0
         return p_tip, Jt, [(J1, e1, v1d), (J2, e2, v2d), (J3, e3, v3d)]
 
+    # ---------------- statics: force duality (KinematicChain notes: same J) ----------------
+    def static_torques(self, F, M=None, state=None):
+        """Generalized forces that hold the tip wrench [F; M] (world frame, exerted BY the tip):
+        tau = J^T [F; M]  (virtual work: tau . u = F . v_tip + M . w_tip).
+        Returns (base wrench [force; moment about p_B] (6), arm joint torques (n)).
+        Duality: for F along a left singular vector u_i of the arm Jacobian, |tau_arm| = s_i,
+        so near a singularity the arm holds forces along u_min with ~zero torque, exactly
+        where it cannot move."""
+        F = np.asarray(F, float)
+        M = np.zeros(3) if M is None else np.asarray(M, float)
+        _, _, J = self.fkin(state)
+        tau = J.T @ np.r_[F, M]
+        return tau[:6], tau[6:]
+
     # ---------------- the solver ----------------
     def solve(self, tasks, lam, mode=None, form=None):
         """Generalized velocity u for the given task stack. Returns (u, {name: InvInfo})."""
@@ -455,11 +472,12 @@ class Controller:
         new = State(s.p_B + dt * vB, exp_so3(wB, dt) @ s.R_B,
                     np.clip(s.q + dt * qd, self.chain.lower, self.chain.upper))
         self.state = new
+        wrench_B, tau_arm = self.static_torques(self.cfg["sampling_force"], state=s)
         diag = Diagnostics(
             sigma_min=ainfo.s_min, cond=ainfo.cond, u_min=ainfo.u_min[:3],
             qdot_norm=float(np.linalg.norm(u)), qdot_arm_norm=float(np.linalg.norm(qd)),
             e1=tasks[0][1], e2=tasks[1][1], e3=tasks[2][1],
             gamma=max((i.gamma for i in info.values()), default=0.0),
             solver=info, p_tip=p_tip, u=u, qdot_cmd_arm_norm=float(qdot_cmd), scale=k,
-            saturated=list(self.saturated))
+            saturated=list(self.saturated), tau_arm=tau_arm, base_wrench=wrench_B)
         return new, diag
