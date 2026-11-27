@@ -11,6 +11,7 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/launch", glob("launch/*.py")),
         ("share/" + package_name + "/config", glob("config/*.yaml")),
+        ("share/" + package_name + "/rviz", glob("rviz/*.rviz")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -18,5 +19,8 @@ setup(
     description="Aerial sampler mission + task-priority IK",
     license="MIT",
     tests_require=["pytest"],
-    entry_points={"console_scripts": ["sampler = drone_sampler.sampler_node:main"]},
+    entry_points={"console_scripts": [
+        "sampler = drone_sampler.sampler_node:main",
+        "controller_demo = drone_sampler.controller_demo_node:main",
+    ]},
 )

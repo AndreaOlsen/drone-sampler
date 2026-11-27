@@ -225,6 +225,7 @@ DEFAULTS = dict(
     v_B_max=2.0,                 # drone speed limit [m/s]
     w_B_max=2.0,                 # drone angular speed limit [rad/s]
     posture={},                  # arm posture goal by joint name; missing -> mid-range
+    tuck={},                     # folded arm posture for takeoff/transit/landing (demo)
     wrist_joints=[],             # names of wrist joints (informational, for 6-DOF arms)
 )
 
@@ -273,10 +274,7 @@ class Controller:
         lo, hi = self.chain.lower, self.chain.upper
         mid = np.where(np.isfinite(lo) & np.isfinite(hi), 0.5 * (lo + hi), 0.0)
         post = self.cfg["posture"] or {}
-        unknown = set(post) - set(self.names)
-        if unknown:
-            raise KeyError(f"posture joints not in chain {self.names}: {sorted(unknown)}")
-        self.q_goal = np.array([post.get(nm, m) for nm, m in zip(self.names, mid)], float)
+        self.q_goal = self.joint_vector(post, mid)
         self.qdot_max = _joint_velocity_limits(urdf_xml, self.names)
 
         self.tool_axis = np.asarray(self.cfg["tool_axis"], float)
@@ -285,6 +283,15 @@ class Controller:
         if self.cfg["primary"] not in ("position", "position+pointing"):
             raise ValueError(self.cfg["primary"])
         self.state = state or State(np.zeros(3), np.eye(3), self.q_goal.copy())
+
+    def joint_vector(self, by_name, default=None):
+        """{joint name: value} -> vector in chain order (missing -> default or q_goal)."""
+        by_name = by_name or {}
+        unknown = set(by_name) - set(self.names)
+        if unknown:
+            raise KeyError(f"joints not in chain {self.names}: {sorted(unknown)}")
+        base = self.q_goal if default is None else default
+        return np.array([by_name.get(nm, b) for nm, b in zip(self.names, base)], float)
 
     def set_weights(self, W):
         """Alya's weight matrix W ((6+n) vector or matrix, ordering u = [v_B, w_B, qdot])."""

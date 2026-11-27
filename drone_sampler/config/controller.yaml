@@ -19,3 +19,7 @@ controller:
     arm_shoulder: 0.4
     arm_elbow: -1.6
   wrist_joints: []
+  tuck:                        # folded arm for takeoff / transit / landing (tip 14 cm below body)
+    arm_yaw: 0.0
+    arm_shoulder: 0.25
+    arm_elbow: -2.4
