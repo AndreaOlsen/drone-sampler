@@ -49,7 +49,7 @@ Or in xacro: `<xacro:include filename="$(find drone_description)/urdf/arm.xacro"
 `drone_sampler/drone_sampler/controller.py`: task-priority velocity IK for the drone plus any URDF arm.
 It replaces `ik_controller.py` (Alya's earlier version, kept in place but **superseded**; it assumes the old 9-joint chain).
 
-**Model.** The URDF root is now `base_link`. The drone pose is a transform `T_B = (p_B, R_B)`. It is not modelled with joints, so there are no Euler angles and no gimbal lock. The drone pose enters the IK as a world-frame twist `(v_B, w_B)`:
+**Model.** The URDF root is now `base_link`. The drone pose is a homogeneous transform `T_B = (p_B, R_B)`, not 6 fictitious joints. The drone pose enters the IK as a world-frame twist `(v_B, w_B)`, and `R_B` is integrated on SO(3) with Rodrigues' formula:
 
 ```
 u = [v_B, w_B, qdot_arm]          J_tip = [[I, -[p_tip - p_B]x, R_B Jv_arm],
@@ -93,7 +93,6 @@ ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]
 **Experiments** (`experiments/experiments.py`):
 - (a) target out of reach (elbow singularity)
 - (b) tip crossing the arm-yaw axis (shoulder singularity)
-- (c) drone pitched through 90 deg: frozen Euler fictitious-joint model (`experiments/models/drone_sampler_euler.urdf`) vs. the T-matrix model (gimbal lock)
-- (d) force duality `tau = J^T F` (`ctrl.static_torques(F, M)`): velocity vs. force ellipses, and the arm torque for `sampling_force` over the demo mission
+- (c) force duality `tau = J^T F` (`ctrl.static_torques(F, M)`): velocity vs. force ellipses, and the arm torque for `sampling_force` over the demo mission
 
-Each compares pinv / damped / priority (restricted) / priority (notes' projected).
+(a) and (b) each compare pinv / damped / priority (restricted) / priority (notes' projected).

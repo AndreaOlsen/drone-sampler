@@ -8,9 +8,7 @@
   The robot root is base_link. The drone's 6-DOF pose is NOT modelled with joints:
   the controller stores it as a homogeneous transform T_B = (p_B, R_B) and broadcasts
   world -> base_link on /tf. This replaces the earlier 6 fictitious joints
-  (x, y, z, yaw, pitch, roll), whose Euler parameterisation has a gimbal-lock
-  singularity at pitch = +-90 deg. A frozen copy of that old model is kept in
-  experiments/models/drone_sampler_euler.urdf for the comparison experiment.
+  (x, y, z, yaw, pitch, roll).
 -->
 <robot name="drone_sampler" xmlns:xacro="http://www.ros.org/wiki/xacro">
 

@@ -10,9 +10,7 @@ Each scenario runs the same references through the IK modes of controller.py:
 
 (a) target out of reach      -> elbow singularity (arm stretched)
 (b) target crosses the arm-yaw axis -> shoulder singularity
-(c) drone pitched through 90 deg: old Euler fictitious-joint model (frozen URDF)
-    vs. the T-matrix model -> gimbal lock disappears
-(d) force duality tau = J^T F: velocity vs. force ellipses, and the arm torque needed to
+(c) force duality tau = J^T F: velocity vs. force ellipses, and the arm torque needed to
     press the sampler into the ground during the scripted demo mission
 """
 import os
@@ -26,13 +24,12 @@ import xacro                             # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "drone_sampler"))
-from drone_sampler.controller import Controller, Refs, eR, skew, rot_axis   # noqa: E402
+from drone_sampler.controller import Controller, Refs                      # noqa: E402
 from drone_sampler.kinematics import KinematicChain                         # noqa: E402
 from drone_sampler.trajectory import goto5                                  # noqa: E402
 from drone_sampler.demo_script import DemoScript                            # noqa: E402
 
 XACRO = os.path.join(ROOT, "drone_description", "urdf", "drone_sampler.urdf.xacro")
-EULER_URDF = os.path.join(ROOT, "experiments", "models", "drone_sampler_euler.urdf")
 CFG = os.path.join(ROOT, "drone_sampler", "config", "controller.yaml")
 FIG = os.path.join(ROOT, "experiments", "figures")
 DT, T_END = 0.01, 8.0
@@ -58,7 +55,7 @@ def urdf():
 def simulate(ctrl, refs_fn, mode, form):
     """Run the T-matrix controller; returns a dict of time series."""
     log = {k: [] for k in ("t", "e1", "e2p", "e2R", "q", "pB", "smin", "cond",
-                           "qd_cmd", "qd", "gamma", "scale", "wB")}
+                           "qd_cmd", "qd", "gamma", "scale")}
     for k in range(int(T_END / DT)):
         t = k * DT
         s, d = ctrl.step(t, DT, refs_fn(t), mode, form)
@@ -66,57 +63,9 @@ def simulate(ctrl, refs_fn, mode, form):
                          ("e2p", np.linalg.norm(d.e2[:3])), ("e2R", np.linalg.norm(d.e2[3:])),
                          ("q", s.q.copy()), ("pB", s.p_B.copy()), ("smin", d.sigma_min),
                          ("cond", d.cond), ("qd_cmd", d.qdot_cmd_arm_norm),
-                         ("qd", d.qdot_arm_norm), ("gamma", d.gamma), ("scale", d.scale),
-                         ("wB", np.linalg.norm(d.u[3:6]) / d.scale)):
+                         ("qd", d.qdot_arm_norm), ("gamma", d.gamma), ("scale", d.scale)):
             log[key].append(val)
     return {k: np.array(v) for k, v in log.items()}
-
-
-class EulerModel:
-    """The OLD model: 6 fictitious joints (x, y, z, yaw, pitch, roll) + arm, one chain from
-    'world' (frozen URDF). Same tasks, same solver (Controller.solve), but the drone's
-    angular velocity is produced by Euler-angle rates through Jw_base, which loses rank at
-    pitch = +-90 deg (yaw and roll axes align): gimbal lock. Joint limits of the frozen file
-    (pitch +-0.6) are ignored here on purpose, to reach the singularity."""
-
-    def __init__(self, ctrl):
-        xml = open(EULER_URDF).read()
-        self.tip = KinematicChain(xml, "world", ctrl.cfg["tip_link"])
-        self.base = KinematicChain(xml, "world", "base_link")
-        self.ctrl = ctrl
-        self.q = np.r_[HOVER, 0.0, 0.0, 0.0, ctrl.q_goal]
-
-    def step(self, t, dt, refs, mode, form):
-        c, q = self.ctrl, self.q
-        p, _, Jv, _ = self.tip.fkin(q)
-        pb, Rb, Jvb, Jwb = self.base.fkin(q[:6])
-        z = np.zeros(3)
-        J1 = Jv
-        J2 = np.zeros((6, 9))
-        J2[:3, :6], J2[3:, :6] = Jvb, Jwb
-        J3 = np.hstack([np.zeros((3, 6)), np.eye(3)])
-        tasks = [(J1, refs.p_tip - p, refs.v_tip if refs.v_tip is not None else z),
-                 (J2, np.r_[refs.p_B - pb, eR(refs.R_B, Rb)], np.r_[z, refs.w_B]),
-                 (J3, c.q_goal - q[6:], np.zeros(3))]
-        u, info = c.solve(tasks, 0.1 / dt, mode, form)
-        # same velocity limits as the T model: |v| <= v_max, |Euler rates| <= w_max, arm URDF
-        ratios = np.r_[np.linalg.norm(u[:3]) / c.cfg["v_B_max"],
-                       np.abs(u[3:6]) / c.cfg["w_B_max"], np.abs(u[6:]) / c.qdot_max]
-        k = 1.0 / max(1.0, ratios.max())
-        self.q = q + dt * k * u
-        s = np.linalg.svd(Jwb, compute_uv=False)
-        return dict(e1=np.linalg.norm(tasks[0][1]), e2p=np.linalg.norm(tasks[1][1][:3]),
-                    e2R=np.linalg.norm(tasks[1][1][3:]), q=self.q[6:].copy(), pB=self.q[:3].copy(),
-                    smin=s[-1], cond=s[0] / max(s[-1], 1e-15),
-                    qd_cmd=np.linalg.norm(u[3:6]), qd=np.linalg.norm(k * u[3:6]),
-                    gamma=max(i.gamma for i in info.values()), scale=k)
-
-
-def simulate_euler(model, refs_fn, mode, form):
-    rows = []
-    for k in range(int(T_END / DT)):
-        rows.append(dict(t=k * DT, **model.step(k * DT, DT, refs_fn(k * DT), mode, form)))
-    return {key: np.array([r[key] for r in rows]) for key in rows[0]}
 
 
 # -----------------------------------------------------------------------------------------
@@ -152,24 +101,6 @@ def scenario_b(u):
             pd, vd = goto5(t - 2.0, 4.0, a, b)
         return Refs(p_tip=pd, v_tip=vd, p_B=HOVER)
     return refs
-
-
-def scenario_c(ctrl_for_arm):
-    """Drone pitches 0 -> 100 deg about world y while rocking +-0.25 rad about world x.
-    Tip follows the drone (arm at its posture), so only the base orientation matters."""
-    pB = np.array([0.0, 0.0, 1.0])
-    p_arm = ctrl_for_arm.chain.fkin(ctrl_for_arm.q_goal)[0]
-    ex, ey = np.eye(3)[0], np.eye(3)[1]
-
-    def refs(t):
-        th, thd = goto5(t, 5.0, 0.0, np.deg2rad(100.0))
-        ph, phd = 0.25 * np.sin(2 * np.pi * 0.4 * t), 0.25 * 2 * np.pi * 0.4 * np.cos(2 * np.pi * 0.4 * t)
-        Rx = rot_axis(ex, ph)
-        Rd = Rx @ rot_axis(ey, float(th))
-        wd = ex * phd + Rx @ ey * float(thd)
-        r = Rd @ p_arm
-        return Refs(p_tip=pB + r, v_tip=np.cross(wd, r), p_B=pB, R_B=Rd, w_B=wd)
-    return refs, pB
 
 
 # -----------------------------------------------------------------------------------------
@@ -253,60 +184,8 @@ def main():
         summary(name, logs)
         plot_scenario(name, title, logs, "arm tip Jacobian R_B Jv")
 
-    # (c) gimbal lock: Euler fictitious joints (3 modes) vs T-matrix (priority)
-    c0 = fresh(u)
-    refs, pB = scenario_c(c0)
-    logs = {}
-    for lab, mode, form, col in RUNS[:3]:
-        logs["Euler joints, " + lab] = dict(color=col, data=simulate_euler(EulerModel(fresh(u)),
-                                                                             refs, mode, form))
-    ct = fresh(u)
-    ct.state.p_B = pB.copy()
-    data = simulate(ct, refs, "damped+priority", "restricted")
-    data["smin"] = np.ones_like(data["smin"])        # T model: drone angular Jacobian = I
-    data["cond"] = np.ones_like(data["cond"])
-    data["e2p"] = data["e2R"]
-    data["qd_cmd"] = data["wB"]                       # commanded drone angular speed |w_B|
-    for lg_ in logs.values():
-        lg_["data"]["e2p"] = lg_["data"]["e2R"]
-    logs["T matrix, priority (restricted)"] = dict(color="#f2a600", data=data)
-    summary("c_gimbal_lock", logs)
-    plot_scenario_c(logs)
     force_duality_figure(u)
     print(f"\nfigures written to {FIG}")
-
-
-def plot_scenario_c(logs):
-    fig, axs = plt.subplots(2, 2, figsize=(12, 7.5), constrained_layout=True)
-    fig.suptitle("(c) Drone pitched through 90 deg while rocking: Euler joints vs. T matrix",
-                 x=0.01, ha="left", fontsize=13, color=INK)
-    panels = [
-        ("e2p", "Drone orientation error |e_R|", "rad", True),
-        ("e1", "Primary: tip error |e1|", "m", True),
-        ("smin", "sigma_min of the drone's angular Jacobian (Euler: Jw_base, T: I)", "sigma_min",
-         True),
-        ("qd_cmd", "Commanded drone rotation (Euler: |angle rates|, T: |w_B|)", "rad/s", True),
-    ]
-    for ax, (key, ttl, yl, lg) in zip(axs.flat, panels):
-        for lab, lg_ in logs.items():
-            y = np.maximum(lg_["data"][key], 1e-12)
-            ax.plot(lg_["data"]["t"], y, color=lg_["color"], lw=1.8, label=lab)
-        style(ax, ttl, yl, lg)
-        ax.axvspan(*_pitch90_window(), color="#000000", alpha=0.05, lw=0)
-    axs[0, 0].legend(fontsize=8, frameon=False, loc="lower right")
-    fig.text(0.01, -0.02, "Shaded: pitch within 5 deg of 90 deg (Euler yaw and roll axes align). "
-             "Euler priority (blue) lies under Euler damped (orange): with 3 + 6 = 9 task rows for "
-             "9 DOF both solve the same square problem.",
-             fontsize=8, color=INK2)
-    fig.savefig(os.path.join(FIG, "c_gimbal_lock.png"), dpi=150, bbox_inches="tight")
-    plt.close(fig)
-
-
-def _pitch90_window():
-    ts = np.arange(0, T_END, DT)
-    th = np.rad2deg([goto5(t, 5.0, 0.0, np.deg2rad(100.0))[0] for t in ts]).ravel()
-    inside = ts[np.abs(th - 90.0) < 5.0]
-    return inside.min(), inside.max()
 
 
 def force_duality_figure(u):
@@ -377,12 +256,12 @@ def force_duality_figure(u):
     fig.text(0.42, -0.03, "Along u_min the torque is 5 N x sigma_min -> 0 at the singularity (the load goes\n"
              "through the straight links). A vertical push is NOT along u_min when the arm is stretched "
              "diagonally, so its lever arm, and the torque, grow.", fontsize=8, color=INK2)
-    fig.suptitle("(d) Force duality on the same Jacobian", x=0.01, ha="left", fontsize=13, color=INK)
-    fig.savefig(os.path.join(FIG, "d_force_duality.png"), dpi=150, bbox_inches="tight")
+    fig.suptitle("(c) Force duality on the same Jacobian", x=0.01, ha="left", fontsize=13, color=INK)
+    fig.savefig(os.path.join(FIG, "c_force_duality.png"), dpi=150, bbox_inches="tight")
     plt.close(fig)
     i_s = int(starts["sample"] / DT) + 50
     i_g = int(starts["give way"] / DT) + 150
-    print(f"\n== d_force_duality\n  |tau_arm| for {F:.0f} N down: sampling {R[i_s, 2]:.3f} Nm "
+    print(f"\n== c_force_duality\n  |tau_arm| for {F:.0f} N down: sampling {R[i_s, 2]:.3f} Nm "
           f"(sigma_min {R[i_s, 1]:.3f}), stretched/give-way {R[i_g, 2]:.3f} Nm (sigma_min {R[i_g, 1]:.4f}); "
           f"along u_min while stretched: {R[i_g, 3]:.2e} Nm")
 
