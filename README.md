@@ -23,7 +23,8 @@ cd ~/ros2_ws && colcon build --symlink-install && source install/setup.bash
 ros2 launch drone_description view.launch.py              # inspect model, move joints with sliders
 ros2 launch drone_description view.launch.py body:=sjtu   # same, with the sjtu_drone body mesh
 ros2 launch drone_sampler demo.launch.py [body:=sjtu]      # full mission
-python3 -m pytest src/drone-sampler/drone_sampler/test   # kinematics + IK tests
+python3 -m pytest src/drone-sampler/drone_sampler/test   # kinematics, controller, demo tests
+ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]  # controller demo (Felix)
 ```
 
 No Gazebo needed. RViz only uses the URDF + mesh.
@@ -42,3 +43,55 @@ Or in xacro: `<xacro:include filename="$(find drone_description)/urdf/arm.xacro"
 - `main` is protected and always runs. Merge only through a PR that someone else has reviewed.
 - Work on your own branch (`andrea`, `felix`, `alya`), then open a PR into `main`.
 - Before a PR: `git pull origin main`, run the tests, and make sure the demo launches.
+
+## Controller (Felix)
+
+`drone_sampler/drone_sampler/controller.py`: task-priority velocity IK for the drone plus any URDF arm.
+It replaces `ik_controller.py` (Alya's earlier version, kept in place but **superseded**; it assumes the old 9-joint chain).
+
+**Model.** The URDF root is now `base_link`. The drone pose is a transform `T_B = (p_B, R_B)`. It is not modelled with joints, so there are no Euler angles and no gimbal lock. The drone pose enters the IK as a world-frame twist `(v_B, w_B)`:
+
+```
+u = [v_B, w_B, qdot_arm]          J_tip = [[I, -[p_tip - p_B]x, R_B Jv_arm],
+                                           [0,  I,              R_B Jw_arm]]
+```
+
+**Tasks.** P1 is the tip position (or 5D: position + pointing). P2 is the drone hover pose (`e_p`, `e_R`). P3 is the arm posture.
+`mode: damped+priority` (default) computes `u = J1# v1 + N1 (J2 N1)# (v2 - J2 u1) + N12 (J3 N12)# (...)`.
+- Inverses are computed via the SVD with adaptive damping `gamma^2 = gamma0^2 (1 - (s_min/eps)^2)` (zero away from singularities).
+- Null-space projectors are exact (Moore-Penrose).
+- Near an arm singularity the hover task gives way only along the singular direction. No if-statement does this.
+- `pinv` and `damped` solve the flat stack `[J1; J2]` (the "before" picture). `priority_form: projected` is the notes' simple form `J1# v1 + N1 [J2# v2 + N2 J3# v3]`, kept for comparison.
+- Joint limits use clamping (the joint's column is removed and the step re-solved). URDF velocity limits use uniform scaling of `u`, which keeps the path and slows the timing.
+
+**Interface.**
+```python
+from drone_sampler.controller import Controller, Refs
+ctrl = Controller(urdf_xml, "config/controller.yaml", W=None)   # W: (6+n) weights, order [v_B, w_B, qdot]
+state, diag = ctrl.step(t, dt, Refs(p_tip=..., v_tip=..., p_B=..., v_B=..., R_B=..., w_B=..., q_goal=...))
+# state: p_B, R_B, T_B, q  |  diag: sigma_min, cond, u_min, qdot_norm, qdot_cmd_arm_norm, e1, e2, e3, gamma, scale, saturated
+```
+Only `p_tip` and `p_B` are required. Velocities default to 0, `R_B` defaults to level, and `q_goal` defaults to the config posture.
+
+**Config** (`drone_sampler/config/controller.yaml`): all arm-specific numbers live here (tip link, 3D/5D task, posture and tuck by joint name, wrist joints, gains, `eps`/`gamma0`, velocity limits). A different arm needs only a different URDF and this file. The test `test_any_arm_from_urdf_config_only` runs a 6-DOF arm with the 5D task.
+
+**What teammates plug in**
+- Andrea (arm): new URDF arm + update `tip_link`, `posture`, `tuck`, `wrist_joints`, and `primary: position+pointing` in the yaml. No code change.
+- Alya (planning): the weight matrix via `Controller(..., W=W)` or `ctrl.set_weights(W)`, and refs from the mission each cycle via `step(t, dt, Refs(...))`.
+- `sampler_node.py` integration: the chain is now `KinematicChain(urdf, 'base_link', tip)`, so `'world'` no longer exists. The node must broadcast `world -> base_link` on `/tf` (see `controller_demo_node.py`) and publish only the arm joints on `/joint_states`.
+
+**Run** (from the repo root; offline parts need no ROS):
+```bash
+python3 -m venv .venv && .venv/bin/pip install numpy matplotlib pytest xacro pyyaml
+.venv/bin/python -m pytest -q drone_sampler/test          # kinematics, controller, demo mission
+.venv/bin/python experiments/experiments.py               # -> experiments/figures/*.png
+# ROS 2 (after colcon build + source):
+ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]
+```
+
+**Experiments** (`experiments/experiments.py`):
+- (a) target out of reach (elbow singularity)
+- (b) tip crossing the arm-yaw axis (shoulder singularity)
+- (c) drone pitched through 90 deg: frozen Euler fictitious-joint model (`experiments/models/drone_sampler_euler.urdf`) vs. the T-matrix model (gimbal lock)
+
+Each compares pinv / damped / priority (restricted) / priority (notes' projected).
