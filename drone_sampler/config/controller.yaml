@@ -1,0 +1,21 @@
+# Controller config (Felix). Arm-specific numbers live HERE, not in code.
+# For Andrea's 6-DOF arm: change tip_link / posture / wrist_joints, set
+# primary: position+pointing, no code change needed.
+controller:
+  base_link: base_link
+  tip_link: sampler_tip
+  primary: position            # position (3D) | position+pointing (5D)
+  tool_axis: [0.0, 0.0, -1.0]  # sampler axis in the tip frame
+  mode: damped+priority        # pinv | damped | damped+priority
+  priority_form: restricted    # restricted | projected (notes' simple form)
+  lam: null                    # null -> 0.1/dt (10 at 100 Hz)
+  lam_hover: 5.0
+  lam_posture: 2.0
+  eps: 0.08                    # adaptive damping starts below this singular value (posture: 0.164)
+  gamma0: 0.08                 # damping at sigma_min = 0
+  lock_base: false
+  posture:                     # arm posture goal [rad]; bent, sigma_min(Jv) = 0.164 (max over workspace ~0.18)
+    arm_yaw: 0.0
+    arm_shoulder: 0.4
+    arm_elbow: -1.6
+  wrist_joints: []
