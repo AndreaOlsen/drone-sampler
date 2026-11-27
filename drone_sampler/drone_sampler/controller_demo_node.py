@@ -3,15 +3,18 @@
 OWNER: Felix
 
 Loop @100 Hz:
-  1. DemoScript(t)        -> refs (quintic splines): tip, hover pose, posture
+  1. DemoScript(t)        -> refs (quintic splines, flatness attitude): tip, hover pose, posture
   2. Controller.step()    -> new T_B (drone pose) and arm joints q
   3. /tf                  world -> base_link from T_B       (no fictitious joints)
      /joint_states        arm joints only                   (robot_state_publisher does the rest)
-  4. /controller_demo/markers (MarkerArray):
-        sample (cylinder), current tip target (sphere), hover goal (small cube),
-        tip trail (line strip), and an ARROW at the tip along the singular direction
-        u_min of the arm's tip Jacobian, length ~ 1/sigma_min (capped). It turns red
-        when the adaptive damping is active. A text line shows phase, sigma_min, kappa, gamma.
+  4. /controller_demo/markers (MarkerArray, 20 Hz):
+        samples (cylinders, green once sampled), current tip target (sphere), hover reference
+        (translucent box, oriented like the reference attitude), tip trail of the whole flight,
+        thrust direction (body z, shows the lean into acceleration and the give-way tilt),
+        and the SINGULAR DIRECTION u_min of the arm's tip Jacobian at the tip:
+        length ~ 1/sigma_min (min 0.12 m, max 0.6 m); green: sigma_min healthy,
+        orange: singularity margin active, red: sigma_min below eps.
+        Two text lines above the drone: what to notice, and the numbers.
 
 Parameters: robot_description (string, from the launch file), config (yaml path), rate.
 """
@@ -29,9 +32,10 @@ from ament_index_python.packages import get_package_share_directory
 from .controller import Controller
 from .demo_script import DemoScript
 
-ARROW_GAIN = 0.02      # arrow length = ARROW_GAIN / sigma_min  [m]
-ARROW_CAP = 0.6        # max arrow length [m]
-TRAIL_MAX = 3000
+ARROW_GAIN = 0.03      # singular-direction arrow length = ARROW_GAIN / sigma_min  [m]
+ARROW_MIN, ARROW_MAX = 0.12, 0.6
+TRAIL_STRIDE = 5       # keep every 5th tip position (20 Hz) for the whole flight
+MARKER_EVERY = 5       # publish markers at 100 / 5 = 20 Hz
 
 
 def quat_from_R(R):
@@ -71,7 +75,9 @@ class ControllerDemo(Node):
         self.ctrl = Controller(urdf, self.get_parameter("config").value)
         self.script = DemoScript(self.ctrl)
         self.script.initial_state()
-        self.t, self.trail = 0.0, []
+        self.t, self.k, self.trail, self.done = 0.0, 0, [], set()
+        self.eps = self.ctrl.cfg["eps"]
+        self.margin_hi = 1.25 * self.ctrl.cfg["sigma_margin"]
 
         self.tf = TransformBroadcaster(self)
         self.pub_js = self.create_publisher(JointState, "/joint_states", 10)
@@ -83,11 +89,15 @@ class ControllerDemo(Node):
 
     def update(self):
         phase, refs = self.script(self.t)
+        seg, _ = self.script.segment(self.t)
         state, d = self.ctrl.step(self.t, self.dt, refs)
-        self.t += self.dt
         if phase != self.last_phase:
-            self.get_logger().info(f"[{self.t:6.2f} s] phase: {phase}")
+            self.get_logger().info(f"[{self.t:6.2f} s] {phase}: {seg.caption}")
             self.last_phase = phase
+        if phase.startswith("sample") and seg.sample is not None:
+            self.done.add(seg.sample)
+        self.t += self.dt
+        self.k += 1
         now = self.get_clock().now().to_msg()
 
         tfm = TransformStamped()
@@ -105,11 +115,12 @@ class ControllerDemo(Node):
         self.pub_js.publish(js)
 
         p_tip = self.ctrl.fkin(state)[0]
-        self.trail.append(p_tip)
-        self.trail = self.trail[-TRAIL_MAX:]
-        self.pub_mk.publish(self.markers(now, phase, refs, p_tip, d))
+        if self.k % TRAIL_STRIDE == 0:
+            self.trail.append(p_tip)
+        if self.k % MARKER_EVERY == 0:
+            self.pub_mk.publish(self.markers(now, seg, refs, state, p_tip, d))
 
-    def markers(self, now, phase, refs, p_tip, d):
+    def markers(self, now, seg, refs, state, p_tip, d):
         arr = MarkerArray()
 
         def mk(mid, typ, rgba, scale):
@@ -122,28 +133,46 @@ class ControllerDemo(Node):
             arr.markers.append(m)
             return m
 
-        s = self.script.sample
-        m = mk(0, Marker.CYLINDER, (0.95, 0.65, 0.0, 1.0), (0.12, 0.12, 0.01))
-        m.pose.position = pt(s + np.array([0, 0, 0.005]))
-        m = mk(1, Marker.SPHERE, (0.15, 0.5, 0.9, 0.9), (0.035, 0.035, 0.035))
+        for i, smp in enumerate(self.script.samples):          # samples: amber -> green
+            col = (0.1, 0.8, 0.3, 1.0) if i in self.done else (0.95, 0.65, 0.0, 1.0)
+            m = mk(10 + i, Marker.CYLINDER, col, (0.14, 0.14, 0.012))
+            m.pose.position = pt(smp + np.array([0, 0, 0.006]))
+        m = mk(1, Marker.SPHERE, (0.15, 0.5, 0.95, 0.9), (0.045, 0.045, 0.045))
         m.pose.position = pt(refs.p_tip)
-        m = mk(2, Marker.CUBE, (0.6, 0.6, 0.65, 0.35), (0.16, 0.16, 0.06))
+        m = mk(2, Marker.CUBE, (0.8, 0.8, 0.85, 0.25), (0.34, 0.34, 0.04))   # hover reference
         m.pose.position = pt(refs.p_B)
-        m = mk(3, Marker.LINE_STRIP, (0.0, 0.72, 0.58, 0.9), (0.006, 0.0, 0.0))
-        m.points = [pt(p) for p in self.trail[::2]]
+        (m.pose.orientation.x, m.pose.orientation.y, m.pose.orientation.z,
+         m.pose.orientation.w) = (float(v) for v in quat_from_R(refs.R_B))
+        m = mk(3, Marker.LINE_STRIP, (0.0, 0.72, 0.58, 0.9), (0.008, 0.0, 0.0))
+        m.points = [pt(p) for p in self.trail]
+
+        # thrust direction (body z): lean into acceleration, tilt when giving way
+        m = mk(5, Marker.ARROW, (0.85, 0.85, 0.9, 0.9), (0.02, 0.045, 0.06))
+        m.points = [pt(state.p_B), pt(state.p_B + 0.45 * state.R_B[:, 2])]
 
         # singular direction of the arm's tip Jacobian: long arrow = close to singular
-        L = min(ARROW_CAP, ARROW_GAIN / max(d.sigma_min, 1e-6))
-        red = d.gamma > 0
-        m = mk(4, Marker.ARROW, (0.93, 0.27, 0.28, 1.0) if red else (0.42, 0.3, 0.89, 0.9),
-               (0.012, 0.025, 0.04))
+        L = float(np.clip(ARROW_GAIN / max(d.sigma_min, 1e-6), ARROW_MIN, ARROW_MAX))
+        if d.sigma_min < self.eps:
+            col = (0.93, 0.2, 0.2, 1.0)                            # near singular
+        elif d.sigma_min < self.margin_hi:
+            col = (1.0, 0.55, 0.1, 1.0)                            # margin active
+        else:
+            col = (0.2, 0.85, 0.4, 1.0)                            # healthy
+        m = mk(4, Marker.ARROW, col, (0.025, 0.055, 0.08))
         u = d.u_min / max(np.linalg.norm(d.u_min), 1e-12)
         m.points = [pt(p_tip), pt(p_tip + L * u)]
 
-        m = mk(5, Marker.TEXT_VIEW_FACING, (1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.07))
-        m.pose.position = pt(refs.p_B + np.array([0.0, 0.0, 0.35]))
-        m.text = (f"{phase}   sigma_min={d.sigma_min:.3f}   kappa={min(d.cond, 9999):.0f}   "
-                  f"gamma={d.gamma:.3f}   drone gave way {np.linalg.norm(d.e2[:3]):.2f} m")
+        top = refs.p_B + np.array([0.0, 0.0, 0.62])
+        m = mk(6, Marker.TEXT_VIEW_FACING, (1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.11))
+        m.pose.position = pt(top)
+        m.text = seg.caption
+        m = mk(7, Marker.TEXT_VIEW_FACING, (1.0, 0.85, 0.4, 1.0), (0.0, 0.0, 0.08))
+        m.pose.position = pt(top - np.array([0.0, 0.0, 0.14]))
+        m.text = (f"sigma_min {d.sigma_min:.3f}   kappa {min(d.cond, 9999):.0f}   "
+                  f"tip err {1000 * np.linalg.norm(d.e1[:3]):.1f} mm   "
+                  f"gave way {100 * np.linalg.norm(d.e2[:3]):.0f} cm   "
+                  f"lean {np.degrees(np.arccos(np.clip(state.R_B[2, 2], -1, 1))):.0f} deg   "
+                  f"dip {100 * d.dip:.0f} cm")
         return arr
 
 

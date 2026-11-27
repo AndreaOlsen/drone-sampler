@@ -89,7 +89,9 @@ def test_primary_tracking_same_with_and_without_secondary(form):
     for lam_hover, lam_post in [(0.0, 0.0), (5.0, 2.0)]:
         c = make(lam_hover=lam_hover, lam_posture=lam_post, priority_form=form)
         hist.append(np.array([d.e1 for d in run(c, target)]))
-    assert np.abs(hist[0] - hist[1]).max() < 1e-6       # tracking error itself is ~3e-5
+    # equal up to Euler-integration error (the drone moves differently, so its O(dt^2) error
+    # differs); the tracking error itself is ~3e-5. Exactness is checked at velocity level above.
+    assert np.abs(hist[0] - hist[1]).max() < 1e-5
     assert np.linalg.norm(hist[1][-1]) < 1e-6
 
 
@@ -144,21 +146,29 @@ def test_unreachable_priority_drone_gives_way():
     ds = run(c, target, steps=1500)
     assert max(d.qdot_cmd_arm_norm for d in ds) < 20
     assert np.linalg.norm(ds[-1].e1) < 1e-4                          # tip reaches target
-    p_sh = HOVER + np.array([0.0, 0.0, -0.07])
-    need = np.linalg.norm(target - p_sh) - 0.56                       # minimum give-way
-    moved = np.linalg.norm(ds[-1].e2[:3])
-    assert need - 0.01 < moved < need + 0.15                          # gave way, not more
+    # the drone gave way (translation + tilt) so the SHOULDER ends within reach, with margin
+    p_sh = c.state.p_B + c.state.R_B @ np.array([0.0, 0.0, -0.07])
+    dist = np.linalg.norm(target - p_sh)
+    assert 0.50 < dist < 0.56                                         # nearly, not fully, stretched
+    assert np.linalg.norm(ds[-1].e2[:3]) > 0.25                       # the drone moved
+    assert 0.1 < ds[-1].tilt <= 0.42 and ds[-1].dip > 0.05            # ... preferring tilt + dip
 
 
 def test_weight_matrix_prefers_arm():
-    """Alya's W: heavy drone weight -> drone moves less for the same tip motion."""
-    moved = []
+    """Alya's W: J#_W = W^-1/2 (J W^-1/2)# minimises u^T W u. A heavy drone weight shifts the
+    primary solution from the drone to the arm, and the tip task is still met exactly."""
+    from drone_sampler.controller import weighted_inverse
+    c = make()
+    _, _, tasks = c.tasks(Refs(p_tip=c.fkin()[0] + np.array([0.05, 0.03, -0.02]), p_B=HOVER))
+    J1, e1, _ = tasks[0]
+    v1 = 10.0 * e1
+    share = []
     for wb in [1.0, 100.0]:
-        c = make(lam_hover=0.0, lam_posture=0.0)
         c.set_weights(np.r_[wb * np.ones(6), np.ones(c.n)])
-        run(c, np.array([0.15, 0.10, 0.0]), steps=50)
-        moved.append(np.linalg.norm(c.state.p_B - HOVER))
-    assert moved[1] < 0.2 * moved[0]
+        u = weighted_inverse(J1, c.Wih, "damped", c.cfg["eps"], c.cfg["gamma0"])[0] @ v1
+        assert np.allclose(J1 @ u, v1)
+        share.append(np.linalg.norm(u[:6]) / np.linalg.norm(u))
+    assert share[1] < 0.2 * share[0]
 
 
 SIX_DOF = """<robot name="six">

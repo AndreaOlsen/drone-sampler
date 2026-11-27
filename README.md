@@ -61,6 +61,10 @@ u = [v_B, w_B, qdot_arm]          J_tip = [[I, -[p_tip - p_B]x, R_B Jv_arm],
 - P2: drone hover pose (`e_p`, `e_R`), stacked in one damped least-squares problem with a 1-row **singularity margin**: the gradient `d sigma_min(Jv_arm)/dq` (analytic, from the chain's Jacobian columns), faded in by a ramp as `sigma_min` drops below `1.25 * sigma_margin` (cost-function task, GeneralizedInverse §3.4). For an out-of-reach target, the hover's pull into the stretched singularity and the margin's push out of it balance at `sigma_min > 0`, so the drone gives way slightly more and the arm does not park at the singularity. A transient pass (tip crossing the arm-yaw axis) still goes through, because the margin does not out-rank the hover.
 - P3: arm posture.
 
+**How the drone gives way** (`hover_weights`, `tilt_max`, `dip_max`): the hover rows are weighted in their least-squares problem (GeneralizedInverse §2: each row is one term of the cost). The x/y/yaw rows are stiff, while z (0.2) and tilt (0.02) are soft, so when the tip is out of reach the drone **tilts its arm side toward the target and dips** instead of only sliding sideways. The soft rows stiffen smoothly as the tilt approaches `tilt_max` (0.4 rad) or the dip approaches `dip_max` (0.25 m): `w_eff = w / max(1 - (x/x_max)^2, 0.01)`. The weights only matter when the hover cannot be met exactly; otherwise the hover is still exact. Both are measured relative to the hover reference, so the flight lean below is not fought.
+
+**Hover attitude reference (demo).** Like a real quadrotor (differential flatness), the demo builds the drone's attitude reference from the spline acceleration: thrust direction `b3 = (a + g z)/|a + g z|`, heading fixed. The angular velocity follows the IK notes §6, `[w]x = Rdot R^T`. The drone leans forward when speeding up and back when braking.
+
 `mode: damped+priority` (default) computes `u = J1# v1 + N1 (J2 N1)# (v2 - J2 u1) + N12 (J3 N12)# (...)` (implemented as a loop over the levels).
 - Inverses are computed via the SVD with adaptive damping per singular value, `gamma_i^2 = gamma0^2 (1 - (s_i/eps)^2)` for `s_i < eps` (zero away from singularities). With `gamma0 = eps` this is the notes' explicit blending `s# = min(1/s, s/gamma^2)`.
 - Null-space projectors are exact (Moore-Penrose).
@@ -93,6 +97,8 @@ python3 -m venv .venv && .venv/bin/pip install numpy matplotlib pytest xacro pyy
 # ROS 2 (after colcon build + source):
 ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]
 ```
+
+**Demo mission** (`demo_script.py`, about 56 s): take off, then visit 3 fixed samples in a fixed order. Samples 1 and 2 are normal (hover + reach); the hover point of sample 3 is deliberately too far, so the drone tilts and dips while the tip stays exact. Then return and land. The visit order and references come from Alya's planner in the integrated version; `DemoScript.__call__` returning `Refs` every 10 ms is exactly where it plugs in. RViz shows the samples (they turn green once sampled), the tip target, the hover reference (translucent, oriented), the whole tip trail, the thrust direction, and the singular direction `u_min` (green = healthy, orange = margin active, red = sigma_min < eps), plus two text lines with what to notice and the numbers.
 
 **Experiments** (`experiments/experiments.py`):
 - (a) target out of reach (elbow singularity, persistent conflict): priority keeps the tip exact and the margin keeps `sigma_min > 0`

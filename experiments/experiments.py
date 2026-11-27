@@ -183,8 +183,8 @@ def main():
         "and the margin (stacked with the hover) holds sigma_min > 0, so the drone gives way instead.",
         "b_shoulder_axis": "Priority stack: tip > (hover + singularity margin) > posture. pinv / damped solve tip and hover as one flat stack (no priority, no margin).\n"
         "Transient pass: damping alone handles (b) (see damped, flat stack); priority is what matters in (a), where the "
-        "conflict persists. The singularity margin\nis there for (a) and costs a little here: it resists the pass, so the "
-        "drone moves up to 12 cm sideways and the pass comes later and sharper (tip error < 1 mm).",
+        "conflict persists. With the margin and the\nsoft tilt/dip rows, priority even steers the arm past the axis "
+        "without nearing the singularity: sigma_min stays >= {smin:.3f} while the drone tilts and moves <= {gave:.0f} cm.",
     }
     for name, title, scen in [
         ("a_out_of_reach", "(a) Target out of reach: elbow singularity (persistent conflict)", scenario_a),
@@ -195,7 +195,9 @@ def main():
         for lab, mode, form, col in RUNS:
             logs[lab] = dict(color=col, data=simulate(fresh(u), scen(u), mode, form))
         summary(name, logs)
-        plot_scenario(name, title, logs, "arm tip Jacobian R_B Jv", notes[name])
+        pr = logs["priority (restricted)"]["data"]
+        note = notes[name].format(smin=pr["smin"].min(), gave=100 * pr["e2p"].max())
+        plot_scenario(name, title, logs, "arm tip Jacobian R_B Jv", note)
 
     force_duality_figure(u)
     print(f"\nfigures written to {FIG}")
@@ -259,6 +261,10 @@ def force_duality_figure(u):
                      np.linalg.norm(c.static_torques(F_umin)[1])))
     R = np.array(rows)
     F = np.linalg.norm(c.cfg["sampling_force"])
+    # markers: start of each sample's reach phase
+    marks = [(t0, f"sample {seg.sample + 1}" + (" (out of reach)" if "out of reach" in seg.name else ""))
+             for t0, seg in zip(sc.t_start, sc.segments) if seg.name.startswith("reach")]
+    i_g = int(starts["sample (gave way)"] / DT) + 150
     for i, (cols, ttl, yl, lg) in enumerate([
             ([(1, V, None)], "sigma_min of the arm tip Jacobian over the demo mission", "sigma_min", True),
             ([(2, Fc, f"{F:.0f} N straight down (sampling)"), (3, "#00b894", f"{F:.0f} N along u_min")],
@@ -266,21 +272,20 @@ def force_duality_figure(u):
         a = fig.add_subplot(gs[i, 1])
         for col, colr, lab in cols:
             a.plot(R[:, 0], np.maximum(R[:, col], 1e-9) if lg else R[:, col], color=colr, lw=1.8, label=lab)
-        for ph in ("reach", "unreachable", "retract", "ascend"):
-            a.axvline(starts[ph], color="#bbbbbb", lw=0.8)
-            a.text(starts[ph], a.get_ylim()[1], " " + ph, fontsize=8, color=INK2, va="top")
+        for t_mark, lab in marks:
+            a.axvline(t_mark, color="#bbbbbb", lw=0.8)
+            a.text(t_mark, a.get_ylim()[1], " " + lab, fontsize=8, color=INK2, va="top")
         style(a, ttl, yl, lg)
         if i == 1:
-            a.legend(fontsize=8, frameon=False, loc="center left")
+            a.legend(fontsize=8, frameon=False, loc="lower right")
     fig.text(0.01, -0.01, "Along u_min the torque is 5 N x sigma_min -> 0 at the singularity (the load goes "
-             "through the straight links); in the demo the\nsingularity margin stops the arm at sigma_min ~ 0.024, "
-             "so it bottoms out at ~0.12 Nm. A vertical push is NOT along u_min when the arm is stretched\n"
+             "through the straight links); in the demo the\nsingularity margin stops the arm at sigma_min ~ "
+             f"{R[i_g, 1]:.3f}, so it bottoms out at ~{R[i_g, 3]:.2f} Nm. A vertical push is NOT along u_min when the arm is stretched\n"
              "diagonally, so its lever arm, and the torque, grow.", fontsize=8, color=INK2, va="top")
     fig.suptitle("(c) Force duality on the same Jacobian", x=0.01, ha="left", fontsize=13, color=INK)
     fig.savefig(os.path.join(FIG, "c_force_duality.png"), dpi=150, bbox_inches="tight")
     plt.close(fig)
     i_s = int(starts["sample"] / DT) + 50
-    i_g = int(starts["give way"] / DT) + 150
     print(f"\n== c_force_duality\n  |tau_arm| for {F:.0f} N down: sampling {R[i_s, 2]:.3f} Nm "
           f"(sigma_min {R[i_s, 1]:.3f}), stretched/give-way {R[i_g, 2]:.3f} Nm (sigma_min {R[i_g, 1]:.4f}); "
           f"along u_min while stretched: {R[i_g, 3]:.2e} Nm")

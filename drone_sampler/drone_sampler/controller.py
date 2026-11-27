@@ -224,6 +224,8 @@ class Diagnostics:
     scale: float = 1.0            # velocity scaling factor (1 = no limit active)
     saturated: list = None        # arm joints clamped at a position limit
     margin_h: float = 0.0         # activation of the singularity-margin task (0..1)
+    tilt: float = 0.0             # drone tilt from its reference orientation [rad]
+    dip: float = 0.0              # drone height below its reference [m]
     tau_arm: np.ndarray = None    # arm torques holding cfg.sampling_force at the tip (J^T F)
     base_wrench: np.ndarray = None  # [force; moment] the drone must supply for that force
 
@@ -240,6 +242,9 @@ DEFAULTS = dict(
     priority_form="restricted",  # 'restricted' | 'projected' (notes' simple form)
     lam=None,                    # primary gain; None -> 0.1/dt (= 10 at 100 Hz)
     lam_hover=5.0,               # secondary gain
+    hover_weights=[1, 1, 1, 1, 1, 1],  # LS weights of hover rows [x y z | rot_x rot_y rot_z]
+    tilt_max=0.4,                # [rad] tilt from the hover reference at which rot_x/y stiffen
+    dip_max=0.25,                # [m] dip below the hover reference at which z stiffens
     lam_posture=2.0,             # tertiary gain
     sigma_margin=0.08,           # singularity margin: ramps in below 1.25 * this value
                                  # (0 disables); stacked with the hover (same priority)
@@ -369,6 +374,21 @@ class Controller:
         e2 = np.r_[ep(refs.p_B, s.p_B), eR(RBd, s.R_B)]
         J2 = np.hstack([np.eye(6), np.zeros((6, self.n))])
         v2d = np.r_[z3 if refs.v_B is None else refs.v_B, z3 if refs.w_B is None else refs.w_B]
+        # task-space weights of the hover rows (GeneralizedInverse Sec. 2: each row is one term
+        # of the least-squares cost; scaling a row by sqrt(w) weights that term by w). They only
+        # matter when the hover cannot be met exactly: low-weight rows give way first.
+        # Soft rows (tilt, dip) are bounded by a weight that stiffens smoothly as the tilt (angle
+        # between body z and reference z) or the dip below the reference approaches its max:
+        #   w_eff = w / max(1 - (x / x_max)^2, 0.01)
+        w = np.asarray(self.cfg["hover_weights"], float).copy()
+        tilt = float(np.arccos(np.clip(s.R_B[:, 2] @ RBd[:, 2], -1.0, 1.0)))
+        dip = max(0.0, float(refs.p_B[2] - s.p_B[2]))
+        stiff = lambda x, xm: 1.0 / max(1.0 - min(x / xm, 1.0) ** 2, 0.01)  # noqa: E731
+        w[3:5] *= stiff(tilt, self.cfg["tilt_max"])
+        w[2] *= stiff(dip, self.cfg["dip_max"])
+        self.tilt, self.dip = tilt, dip
+        sw = np.sqrt(w)
+        J2, e2, v2d = sw[:, None] * J2, sw * e2, sw * v2d
 
         # P3: arm posture
         qg = self.q_goal if refs.q_goal is None else np.asarray(refs.q_goal, float)
@@ -550,5 +570,5 @@ class Controller:
             gamma=max((i.gamma for i in info.values()), default=0.0),
             solver=info, p_tip=p_tip, u=u, qdot_cmd_arm_norm=float(qdot_cmd), scale=k,
             saturated=list(self.saturated), tau_arm=tau_arm, base_wrench=wrench_B,
-            margin_h=self.margin_h)
+            margin_h=self.margin_h, tilt=self.tilt, dip=self.dip)
         return new, diag

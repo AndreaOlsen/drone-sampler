@@ -10,6 +10,12 @@ controller:
   priority_form: restricted    # restricted | projected (notes' simple form)
   lam: null                    # null -> 0.1/dt (10 at 100 Hz)
   lam_hover: 5.0
+  # hover rows [x y z | rot_x rot_y rot_z]: when the tip cannot be reached from the hover
+  # pose, the low-weight rows give way first -> the drone TILTS (arm side toward the target)
+  # and DIPS rather than sliding sideways. Weighted least squares within the hover level.
+  hover_weights: [1.0, 1.0, 0.2, 0.02, 0.02, 1.0]
+  tilt_max: 0.4                # rad; rot_x/rot_y rows stiffen as the tilt approaches this
+  dip_max: 0.25                # m below the hover reference; z row stiffens (keeps skids off ground)
   lam_posture: 2.0
   sigma_margin: 0.08           # singularity margin (stacked with the hover): ramps in below 1.25 x this
   lam_margin: 5.0              # its gain; >= ~8 out-weighs the hover (arm-yaw flip in scenario b)
