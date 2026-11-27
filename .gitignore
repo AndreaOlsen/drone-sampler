@@ -11,3 +11,4 @@ __pycache__/
 .venv/
 experiments/figures/
 .DS_Store
+.DS_Store
