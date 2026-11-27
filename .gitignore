@@ -10,3 +10,4 @@ __pycache__/
 .idea/
 .venv/
 experiments/figures/
+.DS_Store
