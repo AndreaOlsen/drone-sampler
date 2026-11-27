@@ -8,3 +8,5 @@ __pycache__/
 *.db3
 .vscode/
 .idea/
+.venv/
+experiments/figures/
