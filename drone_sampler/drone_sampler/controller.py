@@ -23,17 +23,28 @@ For the tip,  p_tip = p_B + R_B p_arm(q),  so (KinematicChain notes, Sec. 6):
 
 Integration: p_B += dt v_B,  R_B <- Rot(w_B dt) R_B  (Rodrigues),  q += dt qdot.
 
-Tasks (each gives J_i, e_i and  v_i = v_i,d + lambda_i e_i)
+Task stack:  tip  >  (hover + singularity margin)  >  posture
 ------------------------------------------------------------
+(each task gives J_i, e_i and  v_i = v_i,d + lambda_i e_i)
     P1  tip:     3D position, or 5D = position + pointing of the tool axis
     P2  hover:   6D drone pose, e = [p_Bd - p_B ; e_R(R_Bd, R_B)],  J2 = [I6, 0]
+        + margin: 1 row  h(sigma) * d sigma_min(Jv_arm)/dq,  target lam_m h (sigma_hi - sigma_min)
+                  (GeneralizedInverse Sec. 3.4 cost-function task; h ramps 0 -> 1 as
+                  sigma_min drops below sigma_hi = 1.25 sigma_margin). Stacked WITH the hover
+                  in one damped least-squares problem: when the target is out of reach the
+                  hover's pull into the singularity and the margin's push out of it balance
+                  at sigma_min > 0, so the drone gives way a little more and the arm keeps a
+                  margin. A transient pass (tip crossing the arm-yaw axis) is still allowed
+                  through, because the margin does not out-rank the hover.
     P3  posture: arm joint goal, e = q_goal - q,                    J3 = [0, I_n]
 
 Inverses (GeneralizedInverse Sec. 1.6), all through the SVD  J = U S V^T,  J^# = V S^# U^T:
     'pinv'    s# = 1/s  (s > tiny)                      Moore-Penrose
-    'damped'  s# = s / (s^2 + gamma^2)                  damped least squares, with ADAPTIVE
-              gamma^2 = gamma0^2 (1 - (s_min/eps)^2) if s_min < eps else 0
-              -> exact inverse away from singularities, damping fades in near them.
+    'damped'  s#_i = s_i / (s_i^2 + gamma_i^2)          damped least squares, with ADAPTIVE
+              gamma_i^2 = gamma0^2 (1 - (s_i/eps)^2) if s_i < eps else 0   (per singular value)
+              -> exact inverse away from singularities, damping fades in near them, and only
+              in the near-singular directions. gamma0 = eps gives the notes' explicit blending
+              s# = min(1/s, s/gamma^2).
     Weighted (Alya's W, default I):  J#_W = W^-1/2 (J W^-1/2)^#   minimises qdot^T W qdot.
 
 Modes
@@ -46,11 +57,14 @@ Modes
     'damped+priority' null-space priority. Two forms (config 'priority_form'):
         'restricted'  u = J1# v1 + N1 (J2 N1)# (v2 - J2 u1) + N12 (J3 N12)# (v3 - J3 u12)
                       N1 = I - J1# J1,  N12 = N1 - (J2 N1)# (J2 N1)
+                      (J2 = hover rows + margin row; written for the general k-level stack
+                      as a loop: u <- u + (Jk N)# (vk - Jk u),  N <- N - (Jk N)^+ (Jk N))
                       (J2 N1) loses rank where hover and tip conflict (arm singular); the
                       adaptive damping then blends the hover out ONLY along that direction:
                       the drone gives way smoothly, no if-statement. Projectors N1, N12
                       are exact (Moore-Penrose); only task inverses are damped.
         'projected'   the notes' simple form  u = J1# v1 + N1 [ J2# v2 + N2 J3# v3 ]
+                      (same stack, same J2 = hover + margin)
                       (kept for comparison; never inverts a singular matrix).
 
 Interface:   ctrl = Controller(urdf_xml, config=None, W=None)
@@ -126,10 +140,16 @@ def svd_inverse(J, method="damped", eps=0.08, gamma0=0.08):
         gamma = 0.0
         Sd = np.array([1.0 / s if s > tiny else 0.0 for s in S])
     elif method == "damped":
-        # an all-zero matrix (e.g. a task whose null space is empty) has nothing to damp
-        gamma = adaptive_gamma(s_min, eps, gamma0) if s_max > tiny else 0.0
-        Sd = S / (S ** 2 + gamma ** 2) if gamma > 0 else \
-            np.array([1.0 / s if s > tiny else 0.0 for s in S])
+        # adaptive damping PER singular value: only directions with s_i < eps are damped, so a
+        # near-singular direction does not slow down the well-conditioned ones of the same task.
+        # With gamma0 = eps this is exactly the notes' "explicit blending" s# = min(1/s, s/gamma^2).
+        g2 = np.array([adaptive_gamma(si, eps, gamma0) ** 2 for si in S])
+        Sd = np.array([si / (si ** 2 + gi) if gi > 0 else (1.0 / si if si > tiny else 0.0)
+                       for si, gi in zip(S, g2)])
+        # reported gamma: largest damping on a numerically NONZERO direction (an all-zero row,
+        # e.g. an inactive margin or an empty null space, has nothing to damp)
+        live = S > tiny
+        gamma = float(np.sqrt(g2[live].max())) if live.any() else 0.0
     else:
         raise ValueError(method)
     Jinv = Vt[:k].T @ np.diag(Sd) @ U[:, :k].T
@@ -203,6 +223,7 @@ class Diagnostics:
     qdot_cmd_arm_norm: float = 0.0   # |qdot| the IK asked for, before velocity scaling
     scale: float = 1.0            # velocity scaling factor (1 = no limit active)
     saturated: list = None        # arm joints clamped at a position limit
+    margin_h: float = 0.0         # activation of the singularity-margin task (0..1)
     tau_arm: np.ndarray = None    # arm torques holding cfg.sampling_force at the tip (J^T F)
     base_wrench: np.ndarray = None  # [force; moment] the drone must supply for that force
 
@@ -220,6 +241,9 @@ DEFAULTS = dict(
     lam=None,                    # primary gain; None -> 0.1/dt (= 10 at 100 Hz)
     lam_hover=5.0,               # secondary gain
     lam_posture=2.0,             # tertiary gain
+    sigma_margin=0.08,           # singularity margin: ramps in below 1.25 * this value
+                                 # (0 disables); stacked with the hover (same priority)
+    lam_margin=5.0,              # its gain (>= ~8 out-weighs the hover: arm-yaw flips in (b))
     eps=0.08,                    # damping starts when s_min < eps
     gamma0=0.08,                 # max damping (at s_min = 0)
     lock_base=False,             # True: drone frozen, arm alone does the task
@@ -352,13 +376,49 @@ class Controller:
         J3 = np.hstack([np.zeros((self.n, 6)), np.eye(self.n)])
         v3d = np.zeros(self.n)
 
+        out = [(J1, e1, v1d), (J2, e2, v2d), (J3, e3, v3d)]
+
+        # Singularity margin (GeneralizedInverse Sec. 3.4 cost-function task), solved at the
+        # SAME level as the hover: push sigma_min(Jv_arm) back up. Jacobian = gradient
+        # d sigma_min / dq, scaled by a ramp h in [0, 1] that is 0 above sigma_hi = 1.25 sigma_margin.
+        # A small row has a small singular value, so the damped inverse fades it in (no switch).
+        sm = self.cfg["sigma_margin"]
+        self.margin_h = 0.0
+        if sm > 0:
+            g, smin = self.sigma_gradient(s.q, Jt[:3, 6:], Jt[3:, 6:])
+            sh = 1.25 * sm
+            h = float(np.clip((sh - smin) / (sh - sm), 0.0, 1.0))
+            Jm = np.zeros((1, self.N))
+            Jm[0, 6:] = h * g
+            out.append((Jm, np.array([h * (sh - smin)]), np.zeros(1)))
+            self.margin_h = h
+
         if self.cfg["lock_base"]:
-            for J in (J1, J2, J3):
+            for J, _, _ in out:
                 J[:, :6] = 0.0
-        return p_tip, Jt, [(J1, e1, v1d), (J2, e2, v2d), (J3, e3, v3d)]
+        return p_tip, Jt, out
+
+    def sigma_gradient(self, q, Jv=None, Jw=None):
+        """d sigma_min(Jv_arm) / dq  =  u_min^T (dJv/dq_j) v_min   (SVD perturbation).
+        dJv/dq_j is analytic, from the KinematicChain notes' columns Jv_i = e_i x (p - p_i):
+            d Jv_i / d q_j = Jw_j x Jv_i   if j < i      (joint j rotates axis i and the lever)
+                           = Jw_i x Jv_j   if j >= i     (joint j only moves the tip)
+        valid for revolute and prismatic joints (Jw = 0 for prismatic). Jv, Jw may be given in
+        any frame (e.g. world, R_B Jv): sigma and this gradient are rotation invariant."""
+        if Jv is None:
+            _, _, Jv, Jw = self.chain.fkin(q)
+        U, S, Vt = np.linalg.svd(Jv)
+        k = min(Jv.shape) - 1
+        u, v = U[:, k], Vt[k]
+        C = np.cross(Jw.T[:, None, :], Jv.T[None, :, :])      # C[a, b] = Jw_a x Jv_b
+        M = C @ u                                             # M[a, b] = u . (Jw_a x Jv_b)
+        upper = np.triu(np.ones((self.n, self.n), bool), 1)   # a < b
+        # g_j = sum_{i>j} v_i M[j, i] + sum_{i<=j} v_i M[i, j]
+        g = (M * upper) @ v + (M.T * ~upper) @ v
+        return g, S[k]
 
     # ---------------- statics: force duality (KinematicChain notes: same J) ----------------
-    def static_torques(self, F, M=None, state=None):
+    def static_torques(self, F, M=None, state=None, J=None):
         """Generalized forces that hold the tip wrench [F; M] (world frame, exerted BY the tip):
         tau = J^T [F; M]  (virtual work: tau . u = F . v_tip + M . w_tip).
         Returns (base wrench [force; moment about p_B] (6), arm joint torques (n)).
@@ -367,7 +427,8 @@ class Controller:
         where it cannot move."""
         F = np.asarray(F, float)
         M = np.zeros(3) if M is None else np.asarray(M, float)
-        _, _, J = self.fkin(state)
+        if J is None:
+            _, _, J = self.fkin(state)
         tau = J.T @ np.r_[F, M]
         return tau[:6], tau[6:]
 
@@ -377,7 +438,7 @@ class Controller:
         mode = mode or self.cfg["mode"]
         form = form or self.cfg["priority_form"]
         eps, g0 = self.cfg["eps"], self.cfg["gamma0"]
-        (J1, e1, v1d), (J2, e2, v2d), (J3, e3, v3d) = tasks
+        (J1, e1, v1d), (J2, e2, v2d), (J3, e3, v3d) = tasks[:3]
         v1 = v1d + lam * e1                             # reference velocities v = v_d + lambda e
         v2 = v2d + self.cfg["lam_hover"] * e2
         v3 = v3d + self.cfg["lam_posture"] * e3
@@ -394,30 +455,39 @@ class Controller:
         if mode != "damped+priority":
             raise ValueError(mode)
 
+        # priority order: tip > (hover + singularity margin) > posture
+        order = [("J1", J1, v1)]
+        if len(tasks) > 3:            # level 2 = hover + singularity margin, one LS problem
+            Jm, em, vmd = tasks[3]
+            order.append(("J2", np.vstack([J2, Jm]), np.r_[v2, vmd + self.cfg["lam_margin"] * em]))
+        else:
+            order.append(("J2", J2, v2))
+        order.append(("J3", J3, v3))
+
         # Design rule: DAMPED inverses decide how much of a task is executed (they act on
         # task velocities); null-space PROJECTORS decide who may act where and are always
         # EXACT (Moore-Penrose). A projector built from a damped inverse would leak the
         # singular direction to every lower task, which then out-weighs the higher one there.
         pinv = lambda J: weighted_inverse(J, self.Wih, "pinv", eps, g0)[0]  # noqa: E731
-        J1i, info["J1"] = inv(J1)
-        u1 = J1i @ v1
-        N1 = I - pinv(J1) @ J1                          # null space of the primary task
         if form == "projected":
-            # notes:  u = J1# v1 + N1 [ J2# v2 + N2 J3# v3 ]
-            J2i, info["J2"] = inv(J2)
-            J3i, info["J3"] = inv(J3)
-            N2 = I - pinv(J2) @ J2
-            return u1 + N1 @ (J2i @ v2 + N2 @ (J3i @ v3)), info
+            # notes:  u = J1# v1 + N1 [ J2# v2 + N2 [ J3# v3 + ... ] ]   (nested from the bottom)
+            u = np.zeros(self.N)
+            for name, J, v in reversed(order):
+                Ji, info[name] = inv(J)
+                u = Ji @ v + (I - pinv(J) @ J) @ u
+            return u, info
         if form != "restricted":
             raise ValueError(form)
-        # secondary task restricted to the primary null space: (J2 N1)
-        J2N1 = J2 @ N1
-        J2N1i, info["J2N1"] = inv(J2N1)
-        u12 = u1 + J2N1i @ (v2 - J2 @ u1)
-        N12 = N1 - pinv(J2N1) @ J2N1                    # null space of tasks 1 and 2
-        J3N12 = J3 @ N12
-        J3N12i, info["J3N12"] = inv(J3N12)
-        return u12 + J3N12i @ (v3 - J3 @ u12), info
+        # each task restricted to the null space of all higher ones:
+        #   u <- u + (J_k N)# (v_k - J_k u),   N <- N - (J_k N)^+ (J_k N)
+        # (first pass: N = I, so u1 = J1# v1 and N1 = I - J1^+ J1)
+        u, N = np.zeros(self.N), I
+        for name, J, v in order:
+            JN = J @ N
+            JNi, info[name + "N"] = inv(JN)
+            u = u + JNi @ (v - J @ u)
+            N = N - pinv(JN) @ JN
+        return u, info
 
     # ---------------- one control cycle ----------------
     def step(self, t, dt, refs, mode=None, form=None):
@@ -472,12 +542,13 @@ class Controller:
         new = State(s.p_B + dt * vB, exp_so3(wB, dt) @ s.R_B,
                     np.clip(s.q + dt * qd, self.chain.lower, self.chain.upper))
         self.state = new
-        wrench_B, tau_arm = self.static_torques(self.cfg["sampling_force"], state=s)
+        wrench_B, tau_arm = self.static_torques(self.cfg["sampling_force"], J=Jt)
         diag = Diagnostics(
             sigma_min=ainfo.s_min, cond=ainfo.cond, u_min=ainfo.u_min[:3],
             qdot_norm=float(np.linalg.norm(u)), qdot_arm_norm=float(np.linalg.norm(qd)),
             e1=tasks[0][1], e2=tasks[1][1], e3=tasks[2][1],
             gamma=max((i.gamma for i in info.values()), default=0.0),
             solver=info, p_tip=p_tip, u=u, qdot_cmd_arm_norm=float(qdot_cmd), scale=k,
-            saturated=list(self.saturated), tau_arm=tau_arm, base_wrench=wrench_B)
+            saturated=list(self.saturated), tau_arm=tau_arm, base_wrench=wrench_B,
+            margin_h=self.margin_h)
         return new, diag

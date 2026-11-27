@@ -7,6 +7,7 @@ Each scenario runs the same references through the IK modes of controller.py:
     damped             flat stack, adaptive damped least squares     ("bounded, but wrong trade")
     priority           damped + null-space priority, restricted form ("our fix")
     priority-projected damped + the notes' simple projected form     (comparison)
+Priority stack (both priority forms):  tip > (hover + singularity margin) > posture
 
 (a) target out of reach      -> elbow singularity (arm stretched)
 (b) target crosses the arm-yaw axis -> shoulder singularity
@@ -138,7 +139,7 @@ def plot_scenario(name, title, logs, smin_label, extra_note=""):
         style(ax, ttl, yl, lg)
     axs[0, 0].legend(fontsize=8, frameon=False, loc="lower right")
     if extra_note:
-        fig.text(0.01, -0.02, extra_note, fontsize=8, color=INK2, ha="left")
+        fig.text(0.01, -0.01, extra_note, fontsize=8.5, color=INK2, ha="left", va="top")
     fig.savefig(os.path.join(FIG, f"{name}.png"), dpi=150, bbox_inches="tight")
     plt.close(fig)
 
@@ -174,15 +175,25 @@ def main():
     u = urdf()
     JOINTS[:] = fresh(u).names
 
+    notes = {
+        "a_out_of_reach": "Priority stack: tip > (hover + singularity margin) > posture. pinv / damped solve tip and hover as one flat stack (no priority, no margin).\n"
+        "Persistent conflict: the hover keeps pulling the arm into the stretched singularity. Priority keeps the tip exact, "
+        "and the margin (stacked with the hover) holds sigma_min > 0, so the drone gives way instead.",
+        "b_shoulder_axis": "Priority stack: tip > (hover + singularity margin) > posture. pinv / damped solve tip and hover as one flat stack (no priority, no margin).\n"
+        "Transient pass: damping alone handles (b) (see damped, flat stack); priority is what matters in (a), where the "
+        "conflict persists. The singularity margin\nis there for (a) and costs a little here: it resists the pass, so the "
+        "drone moves up to 12 cm sideways and the pass comes later and sharper (tip error < 1 mm).",
+    }
     for name, title, scen in [
-        ("a_out_of_reach", "(a) Target out of reach: elbow singularity", scenario_a),
-        ("b_shoulder_axis", "(b) Tip crosses the arm-yaw axis: shoulder singularity", scenario_b),
+        ("a_out_of_reach", "(a) Target out of reach: elbow singularity (persistent conflict)", scenario_a),
+        ("b_shoulder_axis", "(b) Tip crosses the arm-yaw axis: shoulder singularity (damping alone suffices)",
+         scenario_b),
     ]:
         logs = {}
         for lab, mode, form, col in RUNS:
             logs[lab] = dict(color=col, data=simulate(fresh(u), scen(u), mode, form))
         summary(name, logs)
-        plot_scenario(name, title, logs, "arm tip Jacobian R_B Jv")
+        plot_scenario(name, title, logs, "arm tip Jacobian R_B Jv", notes[name])
 
     force_duality_figure(u)
     print(f"\nfigures written to {FIG}")
@@ -202,7 +213,7 @@ def force_duality_figure(u):
     th = np.linspace(0, 2 * np.pi, 200)
     circle = np.vstack([np.cos(th), np.sin(th)])
     for k, (name, q) in enumerate(configs):
-        dx = 0.65 * k                                   # spread the three arms sideways
+        dx = 0.8 * k                                   # spread the three arms sideways
         q = np.array(q)
         pts = [np.zeros(3)] + [chains[lk].fkin(q[:chains[lk].dofs])[0]
                                for lk in ("upper_arm", "forearm", "sampler_tip")]
@@ -215,15 +226,20 @@ def force_duality_figure(u):
         vel = 0.5 * Jp @ circle                         # tip velocity for |qdot| = 1 (scaled)
         frc = 0.02 * np.linalg.solve(Jp.T, circle)      # tip force for |tau| = 1 (scaled)
         ax.plot(tip[0] + vel[0], tip[1] + vel[1], color=V, lw=2, label="velocity ellipse" if k == 0 else None)
+        R_CLIP = 0.3                                    # draw the force ellipse only near the tip
+        frc = np.where(np.linalg.norm(frc, axis=0) <= R_CLIP, frc, np.nan)
         ax.plot(tip[0] + frc[0], tip[1] + frc[1], color=Fc, lw=2, label="force ellipse" if k == 0 else None)
-        ax.text(dx, 0.12, f"{name}\nsigma = {s[0]:.2f}, {s[1]:.3f}", ha="center", fontsize=9, color=INK)
+        if np.isnan(frc).any():
+            ax.text(dx + 0.25, -0.88, f"force ellipse clipped at {R_CLIP} m\n(semi-axis 1/sigma_min = "
+                    f"{1 / s[1]:.0f} N per Nm)", fontsize=8, color=Fc, ha="center")
+        ax.text(dx, 0.1, f"{name}\nsigma = {s[0]:.2f} / {s[1]:.3f}", ha="center", fontsize=8.5, color=INK)
     ax.set_aspect("equal")
-    ax.set_xlim(-0.4, 2.25)
+    ax.set_xlim(-0.4, 2.45)
     ax.set_ylim(-1.0, 0.3)
     style(ax, "tau = J^T F: where the arm can't move, it holds force for free",
           "z in base_link [m]")
     ax.set_xlabel("x in base_link [m] (arms spread sideways)", fontsize=9, color=INK2)
-    ax.legend(fontsize=8, frameon=False, loc="lower right")
+    ax.legend(fontsize=8, frameon=False, loc="lower left")
 
     # demo mission: sigma_min and the torque needed for the sampling force
     c = Controller(xml, CFG)
@@ -253,8 +269,9 @@ def force_duality_figure(u):
         style(a, ttl, yl, lg)
         if i == 1:
             a.legend(fontsize=8, frameon=False, loc="center left")
-    fig.text(0.42, -0.03, "Along u_min the torque is 5 N x sigma_min -> 0 at the singularity (the load goes\n"
-             "through the straight links). A vertical push is NOT along u_min when the arm is stretched "
+    fig.text(0.42, -0.03, "Along u_min the torque is 5 N x sigma_min -> 0 at the singularity (the load goes "
+             "through the straight links); in the demo the\nsingularity margin stops the arm at sigma_min ~ 0.024, "
+             "so it bottoms out at ~0.12 Nm. A vertical push is NOT along u_min when the arm is stretched\n"
              "diagonally, so its lever arm, and the torque, grow.", fontsize=8, color=INK2)
     fig.suptitle("(c) Force duality on the same Jacobian", x=0.01, ha="left", fontsize=13, color=INK)
     fig.savefig(os.path.join(FIG, "c_force_duality.png"), dpi=150, bbox_inches="tight")

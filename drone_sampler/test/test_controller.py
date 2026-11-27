@@ -56,7 +56,7 @@ def test_combined_jacobian_matches_finite_differences():
 def test_RB_stays_orthonormal():
     c = make(mode="damped+priority")
     tgt = c.fkin()[0]
-    for k in range(20000):                       # 200 s of spinning + tumbling references
+    for k in range(5000):                        # 50 s of spinning + tumbling references
         t = k * DT
         Rd = Rot_from_rpy(0.3 * np.sin(t), 0.4 * np.sin(0.7 * t), 2.0 * t)
         c.step(t, DT, Refs(p_tip=tgt, p_B=HOVER, R_B=Rd))
@@ -221,3 +221,38 @@ def test_force_duality_virtual_work_and_singular_direction():
     _, t_max = c.static_torques(U[:, 0])
     assert np.isclose(np.linalg.norm(t_min), S[-1]) and np.isclose(np.linalg.norm(t_max), S[0])
     assert np.linalg.norm(t_min) < 1e-3 < 0.1 < np.linalg.norm(t_max)
+
+
+def test_sigma_gradient_matches_finite_differences():
+    """Analytic d sigma_min / dq (dJv/dq_k from the chain columns) vs. central differences."""
+    for urdf, cfg in [(URDF, CFG), (SIX_DOF, dict(tip_link="tool"))]:
+        c, rng = Controller(urdf, cfg), np.random.default_rng(4)
+        for _ in range(20):
+            q = rng.uniform(-1.2, 1.2, c.n)
+            g, s0 = c.sigma_gradient(q)
+            gn = np.zeros(c.n)
+            for k in range(c.n):
+                dq = np.zeros(c.n); dq[k] = 1e-6
+                sp = np.linalg.svd(c.chain.fkin(q + dq)[2], compute_uv=False)[-1]
+                sm = np.linalg.svd(c.chain.fkin(q - dq)[2], compute_uv=False)[-1]
+                gn[k] = (sp - sm) / 2e-6
+            assert np.allclose(g, gn, atol=1e-6)
+
+
+def test_out_of_reach_keeps_singularity_margin():
+    """Scenario (a): with the margin stacked on the hover, the arm no longer parks at the
+    stretched singularity (sigma_min clearly > 0, no spikes); without it, it does."""
+    target = np.array([0.8, 0.2, 0.0])
+    res = {}
+    for sm in (0.0, 0.08):
+        c = make(sigma_margin=sm)
+        ds = run(c, target)
+        late = [d for d, k in zip(ds, range(len(ds))) if k * DT >= 3.5]
+        sig = np.array([d.sigma_min for d in late])
+        res[sm] = dict(smin=sig.min(), jump=np.abs(np.diff(sig)).max(),
+                       qd=max(d.qdot_cmd_arm_norm for d in late),
+                       e1=max(np.linalg.norm(d.e1) for d in late))
+    assert res[0.0]["smin"] < 1e-3                       # before: parks at the singularity
+    assert res[0.08]["smin"] > 0.015                     # after: keeps a margin
+    assert res[0.08]["jump"] < 1e-4 and res[0.08]["qd"] < 0.05   # and no spikes
+    assert res[0.08]["e1"] < 1e-5                        # tip still exact

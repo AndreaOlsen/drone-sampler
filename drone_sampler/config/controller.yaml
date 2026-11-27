@@ -11,6 +11,8 @@ controller:
   lam: null                    # null -> 0.1/dt (10 at 100 Hz)
   lam_hover: 5.0
   lam_posture: 2.0
+  sigma_margin: 0.08           # singularity margin (stacked with the hover): ramps in below 1.25 x this
+  lam_margin: 5.0              # its gain; >= ~8 out-weighs the hover (arm-yaw flip in scenario b)
   eps: 0.08                    # adaptive damping starts below this singular value (posture: 0.164)
   gamma0: 0.08                 # damping at sigma_min = 0
   lock_base: false
