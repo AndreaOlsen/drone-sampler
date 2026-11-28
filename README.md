@@ -3,6 +3,24 @@
 A quadrotor with a 3-DOF sampling arm. It hovers and samples the ground at the same time, using task-priority inverse kinematics.
 ROS 2 Humble · RViz2 · Python.
 
+## Main code
+
+**`drone_sampler/drone_sampler/aerial_sampler.py`** is the whole project in one file (about 400 lines), laid out like the course code:
+- constants at the top;
+- the **Planner** (random samples and the shortest visiting order);
+- the damped inverse;
+- `class Trajectory` with `__init__` (arm chain, drone pose `T_B` on the ground, samples, quintic mission segments) and `evaluate(t, dt)` (spline references, then task-priority IK, then integrating `T_B` and the arm joints);
+- a small ROS node that publishes `/joint_states`, the `world -> base_link` TF and RViz markers.
+
+The task stack is **tip > (hover + singularity margin) > posture** (GeneralizedInverse §3). The drone leans into its acceleration, turns to face each sample, and with `FAR_LAST = True` the last sample is hovered too far on purpose, so the drone tilts and dips while the tip stays exact.
+
+```bash
+ros2 launch drone_sampler aerial_sampler.launch.py [body:=sjtu]     # run the mission in RViz
+.venv/bin/python -m pytest -q drone_sampler/test/test_aerial_sampler.py   # offline, no ROS
+```
+
+`Trajectory` runs without ROS. `controller.py`, `demo_script.py` and `experiments/` are the **analysis behind the slides**: the full controller with comparison modes (pinv / damped / priority), diagnostics and the singularity and force-duality figures. `test_aerial_sampler.py` checks that the main code moves exactly like that analysis code.
+
 ## Layout
 ```
 drone_description/     URDF/xacro (drone + arm + sampler), RViz config, view launch

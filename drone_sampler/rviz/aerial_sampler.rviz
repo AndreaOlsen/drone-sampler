@@ -28,8 +28,8 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 5.5
-      Focal Point: {X: 1.3, Y: -0.2, Z: 0.4}
+      Distance: 6.5
+      Focal Point: {X: 0.0, Y: 0.0, Z: 0.4}
       Pitch: 0.45
       Yaw: 4.2
 Window Geometry:
