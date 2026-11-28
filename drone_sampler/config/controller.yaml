@@ -1,6 +1,6 @@
-# Controller config (Felix). Arm-specific numbers live HERE, not in code.
-# For Andrea's 6-DOF arm: change tip_link / posture / wrist_joints, set
-# primary: position+pointing, no code change needed.
+# Controller config. Arm-specific numbers live HERE, not in code.
+# For a different arm configuration (e.g. a 6-DOF arm): change tip_link / posture /
+# wrist_joints, set primary: position+pointing, no code change needed.
 controller:
   base_link: base_link
   tip_link: sampler_tip

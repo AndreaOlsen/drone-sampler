@@ -26,7 +26,7 @@ ros2 launch drone_sampler aerial_sampler.launch.py [body:=sjtu]     # run the mi
 drone_description/     URDF/xacro (drone + arm + sampler), RViz config, view launch
 drone_sampler/         kinematics, task-priority IK, trajectories, mission FSM, main node
   test/                offline tests (no ROS needed)
-PLAN.md                plan + who owns what
+PLAN.md                project plan
 ```
 
 ## Setup
@@ -42,7 +42,7 @@ ros2 launch drone_description view.launch.py              # inspect model, move 
 ros2 launch drone_description view.launch.py body:=sjtu   # same, with the sjtu_drone body mesh
 ros2 launch drone_sampler demo.launch.py [body:=sjtu]      # full mission
 python3 -m pytest src/drone-sampler/drone_sampler/test   # kinematics, controller, demo tests
-ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]  # controller demo (Felix)
+ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]  # controller demo
 ```
 
 No Gazebo needed. RViz only uses the URDF + mesh.
@@ -59,13 +59,13 @@ Or in xacro: `<xacro:include filename="$(find drone_description)/urdf/arm.xacro"
 
 ## Git workflow
 - `main` is protected and always runs. Merge only through a PR that someone else has reviewed.
-- Work on your own branch (`andrea`, `felix`, `alya`), then open a PR into `main`.
+- Work on a personal branch, then open a PR into `main`.
 - Before a PR: `git pull origin main`, run the tests, and make sure the demo launches.
 
-## Controller (Felix)
+## Controller
 
 `drone_sampler/drone_sampler/controller.py`: task-priority velocity IK for the drone plus any URDF arm.
-It replaces `ik_controller.py` (Alya's earlier version, kept in place but **superseded**; it assumes the old 9-joint chain).
+It supersedes the earlier `ik_controller.py`, which is kept in place but assumes the old 9-joint chain.
 
 **Model.** The URDF root is now `base_link`. The drone pose is a homogeneous transform `T_B = (p_B, R_B)`, not 6 fictitious joints. The drone pose enters the IK as a world-frame twist `(v_B, w_B)`, and `R_B` is integrated on SO(3) with Rodrigues' formula:
 
@@ -102,9 +102,10 @@ Only `p_tip` and `p_B` are required. Velocities default to 0, `R_B` defaults to 
 
 **Config** (`drone_sampler/config/controller.yaml`): all arm-specific numbers live here (tip link, 3D/5D task, posture and tuck by joint name, wrist joints, gains, `eps`/`gamma0`, `sigma_margin`/`lam_margin`, velocity limits). A different arm needs only a different URDF and this file. The test `test_any_arm_from_urdf_config_only` runs a 6-DOF arm with the 5D task.
 
-**What teammates plug in**
-- Andrea (arm): new URDF arm + update `tip_link`, `posture`, `tuck`, `wrist_joints`, and `primary: position+pointing` in the yaml. No code change.
-- Alya (planning): the weight matrix via `Controller(..., W=W)` or `ctrl.set_weights(W)`, and refs from the mission each cycle via `step(t, dt, Refs(...))`.
+**Extending**
+- New arm: a new URDF arm plus updated `tip_link`, `posture`, `tuck`, `wrist_joints` and `primary: position+pointing` in the yaml. No code change.
+- Weight matrix: pass `W` via `Controller(..., W=W)` or `ctrl.set_weights(W)`.
+- Mission references: the mission planner supplies `Refs` each cycle via `step(t, dt, Refs(...))`.
 - `sampler_node.py` integration: the chain is now `KinematicChain(urdf, 'base_link', tip)`, so `'world'` no longer exists. The node must broadcast `world -> base_link` on `/tf` (see `controller_demo_node.py`) and publish only the arm joints on `/joint_states`.
 
 **Run** (from the repo root; offline parts need no ROS):
@@ -116,7 +117,7 @@ python3 -m venv .venv && .venv/bin/pip install numpy matplotlib pytest xacro pyy
 ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]
 ```
 
-**Demo mission** (`demo_script.py`, about 56 s): take off, then visit 3 fixed samples in a fixed order, turning to face each sample during the transit (so the arm reaches forward). Samples 1 and 2 are normal (hover + reach); the hover point of sample 3 is deliberately too far, so the drone tilts and dips while the tip stays exact. Then return and land. The visit order and references come from Alya's planner in the integrated version; `DemoScript.__call__` returning `Refs` every 10 ms is exactly where it plugs in. RViz shows the samples (they turn green once sampled), the tip target, the hover reference (translucent, oriented), the whole tip trail, the thrust direction, and the singular direction `u_min` (green = healthy, orange = margin active, red = sigma_min < eps), plus two text lines with what to notice and the numbers.
+**Demo mission** (`demo_script.py`, about 56 s): take off, then visit 3 fixed samples in a fixed order, turning to face each sample during the transit (so the arm reaches forward). Samples 1 and 2 are normal (hover + reach); the hover point of sample 3 is deliberately too far, so the drone tilts and dips while the tip stays exact. Then return and land. The visit order and references come from the mission planner in the integrated version; `DemoScript.__call__` returning `Refs` every 10 ms is exactly where it plugs in. RViz shows the samples (they turn green once sampled), the tip target, the hover reference (translucent, oriented), the whole tip trail, the thrust direction, and the singular direction `u_min` (green = healthy, orange = margin active, red = sigma_min < eps), plus two text lines with what to notice and the numbers.
 
 **Experiments** (`experiments/experiments.py`):
 - (a) target out of reach (elbow singularity, persistent conflict): priority keeps the tip exact and the margin keeps `sigma_min > 0`
@@ -124,3 +125,8 @@ ros2 launch drone_sampler controller_demo.launch.py [body:=sjtu]
 - (c) force duality `tau = J^T F` (`ctrl.static_torques(F, M)`): velocity vs. force ellipses, and the arm torque for `sampling_force` over the demo mission
 
 (a) and (b) each compare pinv / damped (flat stack, no priority, no margin) / priority (restricted) / priority (notes' projected), both priority forms using the stack tip > (hover + margin) > posture.
+
+## Contributions
+- **Andrea:** robot model (URDF/xacro), kinematics, integration.
+- **Felix:** controller (task-priority IK), singularity handling, experiments.
+- **Alya:** mission planner and minimum-movement optimization.

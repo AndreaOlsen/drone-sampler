@@ -1,7 +1,5 @@
 """Task-priority velocity IK for the aerial sampler (drone + any serial arm).
 
-OWNER: Felix ("the brain": singularities, task definition, hover + reach together)
-
 Notation follows the 133a notes (InverseKinematics, GeneralizedInverse, KinematicChain).
 
 Model
@@ -47,7 +45,7 @@ Inverses (GeneralizedInverse Sec. 1.6), all through the SVD  J = U S V^T,  J^# =
               argmin || S (v - J u) ||^2 + gamma^2 || u ||^2,  S = diag(sqrt(w)),
               with gamma from sigma_min of the UNWEIGHTED J, so soft rows (tilt, dip, a fading
               margin) never look like a singularity: gamma = 0 in a normal hover.
-    Weighted (Alya's W, default I):  J#_W = W^-1/2 (J W^-1/2)^#   minimises qdot^T W qdot.
+    Weighted (weight matrix W, default I):  J#_W = W^-1/2 (J W^-1/2)^#   minimises qdot^T W qdot.
 
 Modes
 -----
@@ -249,7 +247,7 @@ class Diagnostics:
     solver: dict = field(default_factory=dict)   # InvInfo per inverted matrix
     p_tip: np.ndarray = None
     u: np.ndarray = None          # generalized velocity actually applied (after scaling)
-    qdot_cmd_arm_norm: float = 0.0   # |qdot| the IK asked for, before velocity scaling
+    qdot_cmd_arm_norm: float = 0.0   # |qdot| commanded by the IK, before velocity scaling
     scale: float = 1.0            # velocity scaling factor (1 = no limit active)
     saturated: list = None        # arm joints clamped at a position limit
     margin_h: float = 0.0         # activation of the singularity-margin task (0..1)
@@ -355,7 +353,7 @@ class Controller:
         return np.array([by_name.get(nm, b) for nm, b in zip(self.names, base)], float)
 
     def set_weights(self, W):
-        """Alya's weight matrix W ((6+n) vector or matrix, ordering u = [v_B, w_B, qdot])."""
+        """Weight matrix W ((6+n) vector or matrix, ordering u = [v_B, w_B, qdot])."""
         self.W = W
         self.Wih = _inv_sqrt(W, self.N)
 

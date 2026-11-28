@@ -155,7 +155,7 @@ def test_unreachable_priority_drone_gives_way():
 
 
 def test_weight_matrix_prefers_arm():
-    """Alya's W: J#_W = W^-1/2 (J W^-1/2)# minimises u^T W u. A heavy drone weight shifts the
+    """Weight matrix W: J#_W = W^-1/2 (J W^-1/2)# minimises u^T W u. A heavy drone weight shifts the
     primary solution from the drone to the arm, and the tip task is still met exactly."""
     from drone_sampler.controller import weighted_inverse
     c = make()

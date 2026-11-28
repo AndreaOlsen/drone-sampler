@@ -1,4 +1,4 @@
-"""Controller demo (Felix): T_B drone pose + task-priority IK, scripted mission, no sampler_node.
+"""Controller demo: T_B drone pose + task-priority IK, scripted mission, no sampler_node.
    ros2 launch drone_sampler controller_demo.launch.py              # simple body
    ros2 launch drone_sampler controller_demo.launch.py body:=sjtu   # sjtu_drone mesh body
 """

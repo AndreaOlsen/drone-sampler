@@ -4,7 +4,6 @@ Works without ROS (pure numpy), so it can be unit-tested on a laptop.
 You can swap this for the course's KinematicChain/TransformHelpers if you prefer;
 the interface (fkin(q) -> p, R, Jv, Jw) is the same idea.
 
-OWNER: Andrea
 """
 import xml.etree.ElementTree as ET
 import numpy as np

@@ -1,27 +1,27 @@
 """Scripted demo mission for the controller video (pure Python, no ROS, testable offline).
 
-OWNER: Felix. This is NOT the real mission. In the integrated version, Alya's planner
-(sampler_node.py / mission) chooses the samples and the VISIT ORDER and produces the spline
-references; it plugs in exactly where `DemoScript.__call__` returns `Refs` each 10 ms:
+This is a scripted stand-in for the mission planner. In the integrated version the
+mission planner chooses the samples and the VISIT ORDER and produces the spline references;
+it plugs in exactly where `DemoScript.__call__` returns `Refs` each 10 ms:
 
-    Alya:   samples -> visit order -> spline references (drone path + tip targets)
+    mission planner:  samples -> visit order -> spline references (drone path + tip targets)
                                    |  each 10 ms
-    Felix:  controller.step(refs) -> drone pose T_B + arm joints (priority, damping, margin)
+    controller:       controller.step(refs) -> drone pose T_B + arm joints
                                    |
-    Andrea: URDF (final arm) + robot_state_publisher / RViz -> video
+    robot model:      URDF + robot_state_publisher / RViz
 
-Here the samples and their order are FIXED (no route planning, so nothing of Alya's is
-duplicated): two normal samples (hover + reach), then a third whose hover point is
+Here the samples and their order are FIXED (no route planning, so the mission planner is
+not duplicated): two normal samples (hover + reach), then a third whose hover point is
 deliberately too far away, so the drone has to give way (tilt + dip, see hover_weights in
 controller.yaml) while the tip stays exact.
 
 References
   * Every motion is a quintic spline (zero velocity and acceleration at segment ends).
   * Drone attitude reference from the spline ACCELERATION, like a real quadrotor
-    (differential flatness): thrust direction b3 = (a + g z) / |a + g z|. The heading (yaw)
-    turns toward each sample during the transit (quintic in yaw), so the arm always reaches
-    forward in its own plane instead of swinging round the yaw axis.
-    So the drone pitches forward when speeding up and back when braking.
+    (differential flatness): thrust direction b3 = (a + g z) / |a + g z|, so the drone
+    pitches forward when speeding up and back when braking. The heading (yaw) turns toward
+    each sample during the transit (quintic in yaw), so the arm always reaches forward in
+    its own plane instead of swinging round the yaw axis.
     Its angular velocity follows the IK notes Sec. 6:  [w]x = Rdot R^T  (central difference).
   * The script is a pure function of time, so the references are continuous by construction.
 """
@@ -74,7 +74,7 @@ class Segment:
 
 
 class DemoScript:
-    # Fixed samples, fixed order (Alya's planner provides these in the integrated version).
+    # Fixed samples, fixed order (the mission planner provides these in the integrated version).
     # 'far': hover point placed too far from the sample -> the drone must give way.
     SAMPLES = [dict(p=(1.6, 0.9, 0.0), far=False),
                dict(p=(2.6, -0.5, 0.0), far=False),

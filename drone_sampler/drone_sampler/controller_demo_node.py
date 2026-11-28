@@ -1,7 +1,5 @@
 """ROS 2 demo of the controller (for the video). Does NOT use sampler_node.py.
 
-OWNER: Felix
-
 Loop @100 Hz:
   1. DemoScript(t)        -> refs (quintic splines, flatness attitude): tip, hover pose, posture
   2. Controller.step()    -> new T_B (drone pose) and arm joints q

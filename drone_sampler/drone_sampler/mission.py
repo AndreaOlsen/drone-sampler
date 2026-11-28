@@ -10,7 +10,6 @@ Each state outputs a reference for BOTH tasks:
 Transitions are event-driven (tip error < tol, dwell time reached, sample collected),
 not a fixed timeline -> if the controller lags, the mission waits.
 
-OWNER: Felix
 """
 from enum import Enum, auto
 import numpy as np
@@ -38,7 +37,7 @@ class Mission:
         self.collected = []
 
     def update(self, t, tip_pos, tip_err):
-        """Return (p_des, v_des, base_des). TODO(Felix): implement all states."""
+        """Return (p_des, v_des, base_des). TODO: implement all states."""
         # v0 placeholder: hold a hover above home with the arm hanging down
         base = np.array([self.home[0], self.home[1], self.cruise_z, 0.0, 0.0, 0.0])
         tip = base[:3] + np.array([0.0, 0.0, -0.63])

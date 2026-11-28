@@ -1,6 +1,5 @@
 """Trajectory primitives (smooth, C2): every motion is a spline, never a jump.
 
-OWNER: Felix
 """
 import numpy as np
 
@@ -19,7 +18,7 @@ def duration_for(p0, pf, vmax=1.0, Tmin=1.0):
     d = np.linalg.norm(np.asarray(pf) - np.asarray(p0))
     return max(Tmin, 1.875 * d / vmax)
 
-# TODO(Felix):
+# TODO:
 #  - multi-waypoint spline through samples (or chain goto5 segments)
 #  - yaw trajectory: face direction of travel during transit
 #  - (stretch) derive roll/pitch from commanded acceleration via differential flatness:

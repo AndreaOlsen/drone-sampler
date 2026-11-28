@@ -13,7 +13,6 @@
   so the drone holds its hover as well as it can *without* disturbing the tip.
   When the tip target is out of reach, task 2 gives way (that's the point).
 
-OWNER: Alya
 """
 import numpy as np
 
@@ -43,13 +42,13 @@ class TaskPriorityIK:
         qdot = J1p @ (v_des + self.lam * e1)
 
         # ---- Secondary task (hover) in the null space of the primary ----
-        # TODO(Alya): wrap yaw error (index 3) to [-pi, pi]
+        # TODO: wrap yaw error (index 3) to [-pi, pi]
         base_vdes = np.zeros(self.nb) if base_vdes is None else base_vdes
         e2 = base_des - q[:self.nb]
         N1 = np.eye(self.chain.dofs) - J1p @ J1
         qdot += N1 @ (self.J2.T @ (base_vdes + self.lam * e2))   # J2^+ = J2^T here
 
-        # TODO(Alya): tertiary task / weighting
+        # TODO: tertiary task / weighting
         #   - keep arm joints away from limits (gradient of a limit cost, in N of tasks 1+2)
         #   - weight matrix W so the solver prefers moving the arm over the drone near the ground
         #   - report manipulability sqrt(det(J1 J1^T)) and condition number for the report
