@@ -183,8 +183,8 @@ def main():
         "and the margin (stacked with the hover) holds sigma_min > 0, so the drone gives way instead.",
         "b_shoulder_axis": "Priority stack: tip > (hover + singularity margin) > posture. pinv / damped solve tip and hover as one flat stack (no priority, no margin).\n"
         "Transient pass: damping alone handles (b) (see damped, flat stack); priority is what matters in (a), where the "
-        "conflict persists. With the margin and the\nsoft tilt/dip rows, priority even steers the arm past the axis "
-        "without nearing the singularity: sigma_min stays >= {smin:.3f} while the drone tilts and moves <= {gave:.0f} cm.",
+        "conflict persists. With the margin, priority keeps\nsigma_min >= {smin:.3f} (drone tilts, moves <= {gave:.0f} cm), "
+        "but only by swinging the arm yaw round the axis: peak {qd:.1f} rad/s, velocity-limited, tip lag <= {e1:.1f} mm.",
     }
     for name, title, scen in [
         ("a_out_of_reach", "(a) Target out of reach: elbow singularity (persistent conflict)", scenario_a),
@@ -196,7 +196,8 @@ def main():
             logs[lab] = dict(color=col, data=simulate(fresh(u), scen(u), mode, form))
         summary(name, logs)
         pr = logs["priority (restricted)"]["data"]
-        note = notes[name].format(smin=pr["smin"].min(), gave=100 * pr["e2p"].max())
+        note = notes[name].format(smin=pr["smin"].min(), gave=100 * pr["e2p"].max(),
+                                  qd=pr["qd_cmd"].max(), e1=1000 * pr["e1"][pr["t"] > 2.0].max())
         plot_scenario(name, title, logs, "arm tip Jacobian R_B Jv", note)
 
     force_duality_figure(u)

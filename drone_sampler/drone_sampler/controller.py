@@ -40,11 +40,13 @@ Task stack:  tip  >  (hover + singularity margin)  >  posture
 
 Inverses (GeneralizedInverse Sec. 1.6), all through the SVD  J = U S V^T,  J^# = V S^# U^T:
     'pinv'    s# = 1/s  (s > tiny)                      Moore-Penrose
-    'damped'  s#_i = s_i / (s_i^2 + gamma_i^2)          damped least squares, with ADAPTIVE
-              gamma_i^2 = gamma0^2 (1 - (s_i/eps)^2) if s_i < eps else 0   (per singular value)
-              -> exact inverse away from singularities, damping fades in near them, and only
-              in the near-singular directions. gamma0 = eps gives the notes' explicit blending
-              s# = min(1/s, s/gamma^2).
+    'damped'  s# = s / (s^2 + gamma^2)                  damped least squares, with ADAPTIVE
+              gamma^2 = gamma0^2 (1 - (s_min/eps)^2) if s_min < eps else 0
+              -> exact inverse away from singularities, damping fades in near them.
+    Row weights (task-space, per level): each level is DAMPED WEIGHTED least squares
+              argmin || S (v - J u) ||^2 + gamma^2 || u ||^2,  S = diag(sqrt(w)),
+              with gamma from sigma_min of the UNWEIGHTED J, so soft rows (tilt, dip, a fading
+              margin) never look like a singularity: gamma = 0 in a normal hover.
     Weighted (Alya's W, default I):  J#_W = W^-1/2 (J W^-1/2)^#   minimises qdot^T W qdot.
 
 Modes
@@ -140,16 +142,10 @@ def svd_inverse(J, method="damped", eps=0.08, gamma0=0.08):
         gamma = 0.0
         Sd = np.array([1.0 / s if s > tiny else 0.0 for s in S])
     elif method == "damped":
-        # adaptive damping PER singular value: only directions with s_i < eps are damped, so a
-        # near-singular direction does not slow down the well-conditioned ones of the same task.
-        # With gamma0 = eps this is exactly the notes' "explicit blending" s# = min(1/s, s/gamma^2).
-        g2 = np.array([adaptive_gamma(si, eps, gamma0) ** 2 for si in S])
-        Sd = np.array([si / (si ** 2 + gi) if gi > 0 else (1.0 / si if si > tiny else 0.0)
-                       for si, gi in zip(S, g2)])
-        # reported gamma: largest damping on a numerically NONZERO direction (an all-zero row,
-        # e.g. an inactive margin or an empty null space, has nothing to damp)
-        live = S > tiny
-        gamma = float(np.sqrt(g2[live].max())) if live.any() else 0.0
+        # an all-zero matrix (e.g. a task whose null space is empty) has nothing to damp
+        gamma = adaptive_gamma(s_min, eps, gamma0) if s_max > tiny else 0.0
+        Sd = S / (S ** 2 + gamma ** 2) if gamma > 0 else \
+            np.array([1.0 / s if s > tiny else 0.0 for s in S])
     else:
         raise ValueError(method)
     Jinv = Vt[:k].T @ np.diag(Sd) @ U[:, :k].T
@@ -161,6 +157,39 @@ def weighted_inverse(J, Wih, method, eps, gamma0):
     """J#_W = W^-1/2 (J W^-1/2)#  (minimises the W-norm of the joint velocity)."""
     Ji, info = svd_inverse(J @ Wih, method, eps, gamma0)
     return Wih @ Ji, info
+
+
+def level_inverse(A, w, Wih, method, eps, gamma0, rank=None):
+    """One priority level as DAMPED WEIGHTED least squares:
+        u = argmin || S (v - A u) ||^2 + gamma^2 || u ||_W^2,     S = diag(sqrt(w))
+    Row weights w say how much each row counts (GeneralizedInverse Sec. 2); gamma says how
+    singular the problem is and is computed from sigma_min of the UNWEIGHTED A (adaptive rule),
+    so a low row weight never looks like a singularity. Rows with w = 0 drop out.
+    rank: number of DOFs available to this level (rank of the higher levels' null space). A level
+    with more rows than that is OVERDETERMINED, not singular: its extra singular values are 0 by
+    construction, so gamma looks at s_r with r = min(rows, rank).
+    Returns (A#, InvInfo of the unweighted A); u = A# v with v unweighted."""
+    m = A.shape[0]
+    w = np.ones(m) if w is None else np.asarray(w, float)
+    live = w > 0
+    Ainv = np.zeros((Wih.shape[0], m))
+    if not live.any():
+        return Ainv, InvInfo(np.zeros(0), 0.0, np.inf, np.zeros(m), 0.0)
+    M = A[live] @ Wih
+    U0, S0, _ = np.linalg.svd(M)
+    r = len(S0) if rank is None else max(1, min(len(S0), int(rank)))
+    s_min, s_max = S0[r - 1], S0[0]
+    tiny = 1e-9 * max(1.0, s_max)
+    gamma = adaptive_gamma(s_min, eps, gamma0) if (method == "damped" and s_max > tiny) else 0.0
+    sw = np.sqrt(w[live])
+    U, S, Vt = np.linalg.svd(sw[:, None] * M, full_matrices=False)
+    tw = 1e-9 * max(1.0, S[0])
+    Sd = S / (S ** 2 + gamma ** 2) if gamma > 0 else np.where(S > tw, 1.0 / np.maximum(S, tw), 0.0)
+    Ainv[:, live] = Wih @ (Vt.T * Sd) @ U.T * sw
+    u_min = np.zeros(m)
+    u_min[live] = U0[:, r - 1]
+    cond = s_max / s_min if s_min > 1e-15 else np.inf
+    return Ainv, InvInfo(S0, s_min, cond, u_min, gamma)
 
 
 def _inv_sqrt(W, n):
@@ -387,8 +416,7 @@ class Controller:
         w[3:5] *= stiff(tilt, self.cfg["tilt_max"])
         w[2] *= stiff(dip, self.cfg["dip_max"])
         self.tilt, self.dip = tilt, dip
-        sw = np.sqrt(w)
-        J2, e2, v2d = sw[:, None] * J2, sw * e2, sw * v2d
+        self.row_w = [np.ones(len(e1)), w, np.ones(self.n)]       # row weights per task
 
         # P3: arm posture
         qg = self.q_goal if refs.q_goal is None else np.asarray(refs.q_goal, float)
@@ -400,8 +428,8 @@ class Controller:
 
         # Singularity margin (GeneralizedInverse Sec. 3.4 cost-function task), solved at the
         # SAME level as the hover: push sigma_min(Jv_arm) back up. Jacobian = gradient
-        # d sigma_min / dq, scaled by a ramp h in [0, 1] that is 0 above sigma_hi = 1.25 sigma_margin.
-        # A small row has a small singular value, so the damped inverse fades it in (no switch).
+        # d sigma_min / dq; its row WEIGHT is h^2 with a ramp h in [0, 1] that is 0 above
+        # sigma_hi = 1.25 sigma_margin, so the task fades in smoothly (no switch).
         sm = self.cfg["sigma_margin"]
         self.margin_h = 0.0
         if sm > 0:
@@ -409,8 +437,9 @@ class Controller:
             sh = 1.25 * sm
             h = float(np.clip((sh - smin) / (sh - sm), 0.0, 1.0))
             Jm = np.zeros((1, self.N))
-            Jm[0, 6:] = h * g
-            out.append((Jm, np.array([h * (sh - smin)]), np.zeros(1)))
+            Jm[0, 6:] = g
+            out.append((Jm, np.array([sh - smin]), np.zeros(1)))
+            self.row_w.append(np.array([h * h]))
             self.margin_h = h
 
         if self.cfg["lock_base"]:
@@ -453,8 +482,9 @@ class Controller:
         return tau[:6], tau[6:]
 
     # ---------------- the solver ----------------
-    def solve(self, tasks, lam, mode=None, form=None):
-        """Generalized velocity u for the given task stack. Returns (u, {name: InvInfo})."""
+    def solve(self, tasks, lam, mode=None, form=None, weights=None):
+        """Generalized velocity u for the given task stack. Returns (u, {name: InvInfo}).
+        weights: row weights per task (default: those of the last tasks() call)."""
         mode = mode or self.cfg["mode"]
         form = form or self.cfg["priority_form"]
         eps, g0 = self.cfg["eps"], self.cfg["gamma0"]
@@ -463,38 +493,46 @@ class Controller:
         v2 = v2d + self.cfg["lam_hover"] * e2
         v3 = v3d + self.cfg["lam_posture"] * e3
         I = np.eye(self.N)
-        inv = lambda J, m="damped": weighted_inverse(J, self.Wih, m, eps, g0)  # noqa: E731
+        if weights is None:
+            weights = getattr(self, "row_w", None)
+        if weights is None or len(weights) != len(tasks):
+            weights = [np.ones(len(t[1])) for t in tasks]
+        inv = lambda J, w, m="damped", r=None: level_inverse(  # noqa: E731
+            J, w, self.Wih, m, eps, g0, r)
         info = {}
 
         if mode in ("pinv", "damped"):
-            # Flat stack: every task row has equal weight (no priority).
+            # Flat stack: tip and hover rows in one least-squares problem (no priority).
             Js = np.vstack([J1, J2])
-            Jsi, info["stack"] = inv(Js, mode)
+            Jsi, info["stack"] = inv(Js, np.r_[weights[0], weights[1]], mode)
             return Jsi @ np.r_[v1, v2], info
 
         if mode != "damped+priority":
             raise ValueError(mode)
 
         # priority order: tip > (hover + singularity margin) > posture
-        order = [("J1", J1, v1)]
+        order = [("J1", J1, v1, weights[0])]
         if len(tasks) > 3:            # level 2 = hover + singularity margin, one LS problem
             Jm, em, vmd = tasks[3]
-            order.append(("J2", np.vstack([J2, Jm]), np.r_[v2, vmd + self.cfg["lam_margin"] * em]))
+            order.append(("J2", np.vstack([J2, Jm]), np.r_[v2, vmd + self.cfg["lam_margin"] * em],
+                          np.r_[weights[1], weights[3]]))
         else:
-            order.append(("J2", J2, v2))
-        order.append(("J3", J3, v3))
+            order.append(("J2", J2, v2, weights[1]))
+        order.append(("J3", J3, v3, weights[2]))
 
         # Design rule: DAMPED inverses decide how much of a task is executed (they act on
         # task velocities); null-space PROJECTORS decide who may act where and are always
         # EXACT (Moore-Penrose). A projector built from a damped inverse would leak the
         # singular direction to every lower task, which then out-weighs the higher one there.
-        pinv = lambda J: weighted_inverse(J, self.Wih, "pinv", eps, g0)[0]  # noqa: E731
+        def proj(J, w):               # exact projector onto the null space of the live rows
+            Jl = J[np.asarray(w) > 0]
+            return Jl.size and weighted_inverse(Jl, self.Wih, "pinv", eps, g0)[0] @ Jl
         if form == "projected":
             # notes:  u = J1# v1 + N1 [ J2# v2 + N2 [ J3# v3 + ... ] ]   (nested from the bottom)
             u = np.zeros(self.N)
-            for name, J, v in reversed(order):
-                Ji, info[name] = inv(J)
-                u = Ji @ v + (I - pinv(J) @ J) @ u
+            for name, J, v, w in reversed(order):
+                Ji, info[name] = inv(J, w)
+                u = Ji @ v + (I - proj(J, w)) @ u
             return u, info
         if form != "restricted":
             raise ValueError(form)
@@ -502,11 +540,11 @@ class Controller:
         #   u <- u + (J_k N)# (v_k - J_k u),   N <- N - (J_k N)^+ (J_k N)
         # (first pass: N = I, so u1 = J1# v1 and N1 = I - J1^+ J1)
         u, N = np.zeros(self.N), I
-        for name, J, v in order:
+        for name, J, v, w in order:
             JN = J @ N
-            JNi, info[name + "N"] = inv(JN)
+            JNi, info[name + "N"] = inv(JN, w, r=round(np.trace(N)))   # N exact: trace = rank
             u = u + JNi @ (v - J @ u)
-            N = N - pinv(JN) @ JN
+            N = N - proj(JN, w)
         return u, info
 
     # ---------------- one control cycle ----------------

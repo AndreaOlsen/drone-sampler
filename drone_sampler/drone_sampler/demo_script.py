@@ -18,7 +18,9 @@ controller.yaml) while the tip stays exact.
 References
   * Every motion is a quintic spline (zero velocity and acceleration at segment ends).
   * Drone attitude reference from the spline ACCELERATION, like a real quadrotor
-    (differential flatness): thrust direction b3 = (a + g z) / |a + g z|, heading fixed.
+    (differential flatness): thrust direction b3 = (a + g z) / |a + g z|. The heading (yaw)
+    turns toward each sample during the transit (quintic in yaw), so the arm always reaches
+    forward in its own plane instead of swinging round the yaw axis.
     So the drone pitches forward when speeding up and back when braking.
     Its angular velocity follows the IK notes Sec. 6:  [w]x = Rdot R^T  (central difference).
   * The script is a pure function of time, so the references are continuous by construction.
@@ -67,6 +69,8 @@ class Segment:
     tip1: np.ndarray = None
     q_goal: np.ndarray = None
     sample: int = None            # index of the sample being worked on
+    yaw0: float = 0.0             # heading at segment start / end (quintic in between)
+    yaw1: float = None
 
 
 class DemoScript:
@@ -88,26 +92,31 @@ class DemoScript:
         home_g = np.array([home[0], home[1], z_ground])
         home_c = np.array([home[0], home[1], z_cruise])
         Tv = lambda a, b: duration_for(a, b, vmax=v_vertical, Tmin=2.0)   # noqa: E731
-        Th = lambda a, b: duration_for(a, b, vmax=v_transit, Tmin=2.0)    # noqa: E731
+        # transit time also keeps the quintic yaw rate (peak 1.875 dyaw / T) under 1.5 rad/s
+        Th = lambda a, b, dyaw=0.0: max(duration_for(a, b, vmax=v_transit, Tmin=2.0),  # noqa: E731
+                                        1.875 * abs(dyaw) / 1.5)
+        wrap = lambda a: (a + np.pi) % (2 * np.pi) - np.pi                 # noqa: E731
 
         S = Segment
         segs = [S("idle", "on the ground, arm tucked", 1.0, home_g, home_g),
                 S("takeoff", "vertical take-off", Tv(home_g, home_c), home_g, home_c)]
-        prev = home_c
+        prev, yaw = home_c, 0.0
         self.hover_points = []
         for i, (smp, is_far) in enumerate(zip(self.samples, far_flags)):
             above = np.array([smp[0], smp[1], z_cruise])
             u = (smp[:2] - prev[:2]) / np.linalg.norm(smp[:2] - prev[:2])  # approach direction
+            yaw_new = yaw + wrap(np.arctan2(u[1], u[0]) - yaw)              # face the sample
             off = far if is_far else near
             hover = np.array([smp[0] - off * u[0], smp[1] - off * u[1], z_hover])
             self.hover_points.append(hover)
-            tip_tuck = hover + self.r_tuck
+            tip_tuck = hover + thrust_attitude(np.zeros(3), yaw_new) @ self.r_tuck   # level, facing it
             n = i + 1
             segs += [
-                S("transit", f"to sample {n}: leans into acceleration, brakes back",
-                  Th(prev, above), prev, above),
+                S("transit", f"to sample {n}: turns to face it, leans into acceleration, brakes back",
+                  Th(prev, above, yaw_new - yaw), prev, above, yaw0=yaw, yaw1=yaw_new),
                 S("descend", f"down to the hover point of sample {n}", Tv(above, hover), above, hover),
             ]
+            yaw = yaw_new
             if not is_far:
                 segs += [
                     S("reach", f"sample {n}: arm reaches, drone holds its hover", 3.0, hover, hover,
@@ -128,9 +137,18 @@ class DemoScript:
                 S("ascend", "climb to cruise height", Tv(hover, above), hover, above),
             ]
             prev = above
-        segs += [S("return", "fly home", Th(prev, home_c), prev, home_c),
-                 S("land", "vertical landing", Tv(home_c, home_g), home_c, home_g),
-                 S("done", "landed", 1e9, home_g, home_g)]
+        d_home = home_c[:2] - prev[:2]
+        yaw_home = yaw + wrap(np.arctan2(d_home[1], d_home[0]) - yaw)
+        segs += [S("return", "fly home", Th(prev, home_c, yaw_home - yaw), prev, home_c,
+                   yaw0=yaw, yaw1=yaw_home),
+                 S("land", "vertical landing", Tv(home_c, home_g), home_c, home_g, yaw0=yaw_home),
+                 S("done", "landed", 1e9, home_g, home_g, yaw0=yaw_home)]
+        # segments without an explicit heading keep the heading of the segment before them
+        for a, b in zip(segs[:-1], segs[1:]):
+            a.yaw1 = a.yaw0 if a.yaw1 is None else a.yaw1
+            if b.yaw0 == 0.0 and b.yaw1 is None:
+                b.yaw0 = a.yaw1
+        segs[-1].yaw1 = segs[-1].yaw0
         self.segments = segs
         self.t_start = np.cumsum([0.0] + [s.T for s in segs[:-1]])
         self.duration = float(self.t_start[-1])
@@ -148,7 +166,8 @@ class DemoScript:
         """Flatness attitude reference and its angular velocity ([w]x = Rdot R^T)."""
         def R(tt):
             seg, tau = self.segment(max(tt, 0.0))
-            return thrust_attitude(quintic(tau, seg.T, seg.pB0, seg.pB1)[2])
+            yaw = quintic(tau, seg.T, [seg.yaw0], [seg.yaw1])[0][0]
+            return thrust_attitude(quintic(tau, seg.T, seg.pB0, seg.pB1)[2], yaw)
         Rd = R(t)
         wd = vee((R(t + h) - R(t - h)) / (2 * h) @ Rd.T)
         return Rd, wd
