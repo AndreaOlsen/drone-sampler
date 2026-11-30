@@ -1,9 +1,10 @@
 <?xml version="1.0"?>
 <!--
-  Aerial sampler: quadrotor + 3-DOF arm + sampler tip.
+  Aerial sampler: quadrotor + arm (arm:=3dof sampler tube | arm:=6dof gripper).
 
   Kinematic model:
-    base_link > arm_yaw > arm_shoulder > arm_elbow > sampler_tip   (real arm joints only)
+    3dof: base_link > arm_yaw > arm_shoulder > arm_elbow > sampler_tip
+    6dof: base_link > sh0 > sh1 > el0 > el1 > wr0 > wr1 > gripper_tip   (+ jaw f1x off-chain)
 
   The robot root is base_link. The drone's 6-DOF pose is NOT modelled with joints:
   the controller stores it as a homogeneous transform T_B = (p_B, R_B) and broadcasts
@@ -14,9 +15,12 @@
 
   <!-- body:=simple (primitive shapes)  |  body:=sjtu (sjtu_drone mesh, RViz only, no Gazebo) -->
   <xacro:arg name="body" default="simple"/>
+  <!-- arm:=3dof (yaw-pitch-pitch + sampler tube)  |  arm:=6dof (sh0..wr1 + gripper f1x) -->
+  <xacro:arg name="arm" default="3dof"/>
   <xacro:property name="pi" value="3.141592653589793"/>
   <xacro:include filename="drone_body.xacro"/>
   <xacro:include filename="arm.xacro"/>
+  <xacro:include filename="arm6.xacro"/>
 
   <material name="dark"><color rgba="0.15 0.15 0.18 1"/></material>
   <material name="orange"><color rgba="0.95 0.45 0.10 1"/></material>
@@ -27,7 +31,8 @@
   <!-- ===== Drone body (visual only; 4 props are fixed visuals) ===== -->
   <xacro:drone_body body="$(arg body)"/>
 
-  <!-- ===== 3-DOF arm + sampler, hung under the body ===== -->
-  <xacro:sampler_arm parent="base_link"/>
+  <!-- ===== Arm, hung under the body ===== -->
+  <xacro:if value="${'$(arg arm)' == '3dof'}"><xacro:sampler_arm parent="base_link"/></xacro:if>
+  <xacro:if value="${'$(arg arm)' == '6dof'}"><xacro:sampler_arm6 parent="base_link"/></xacro:if>
 
 </robot>

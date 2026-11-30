@@ -225,7 +225,7 @@ class Refs:
     p_tip: np.ndarray
     p_B: np.ndarray
     v_tip: np.ndarray = None
-    n_tip: np.ndarray = None      # desired tool-axis direction (5D task only)
+    n_tip: np.ndarray = None      # desired tool-axis direction (5D task only; default straight down)
     w_tip: np.ndarray = None      # desired tip angular velocity (5D task only)
     R_B: np.ndarray = None        # desired drone orientation (default level, yaw 0)
     v_B: np.ndarray = None
@@ -286,6 +286,8 @@ DEFAULTS = dict(
     tuck={},                     # folded arm posture for takeoff/transit/landing (demo)
     sampling_force=[0.0, 0.0, -5.0],  # force the tip exerts on the ground [N] (diagnostics)
     wrist_joints=[],             # names of wrist joints (informational, for 6-DOF arms)
+    gripper={},                  # {joint, open, closed}: jaw joint OUTSIDE the IK chain (6-DOF arm);
+                                 # published by the nodes, opened while reaching, closed to grab
 )
 
 
@@ -384,7 +386,8 @@ class Controller:
         v1d = z3 if refs.v_tip is None else np.asarray(refs.v_tip, float)
         if self.m1 == 5:
             n = R_tip @ self.tool_axis
-            nd = np.asarray(refs.n_tip, float) / np.linalg.norm(refs.n_tip)
+            nd = np.array([0.0, 0.0, -1.0]) if refs.n_tip is None else np.asarray(refs.n_tip, float)
+            nd = nd / np.linalg.norm(nd)
             # two directions perpendicular to the tool axis: the spin about n is left free
             b1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
             b1 /= np.linalg.norm(b1)
@@ -431,7 +434,10 @@ class Controller:
         sm = self.cfg["sigma_margin"]
         self.margin_h = 0.0
         if sm > 0:
-            g, smin = self.sigma_gradient(s.q, Jt[:3, 6:], Jt[3:, 6:])
+            if self.m1 == 5:              # 5D primary: margin on the arm's 5D tip Jacobian
+                g, smin = self.sigma_gradient5(s.q)
+            else:
+                g, smin = self.sigma_gradient(s.q, Jt[:3, 6:], Jt[3:, 6:])
             sh = 1.25 * sm
             h = float(np.clip((sh - smin) / (sh - sm), 0.0, 1.0))
             Jm = np.zeros((1, self.N))
@@ -463,6 +469,26 @@ class Controller:
         # g_j = sum_{i>j} v_i M[j, i] + sum_{i<=j} v_i M[i, j]
         g = (M * upper) @ v + (M.T * ~upper) @ v
         return g, S[k]
+
+    def sigma5(self, q):
+        """sigma_min of the arm's 5D (position + pointing) tip Jacobian [Jv; B Jw], B: two unit
+        vectors perpendicular to the tool axis n. sigma is independent of which B is picked
+        (any other choice is a rotation of those two rows), so it is a smooth function of q."""
+        _, Ra, Jv, Jw = self.chain.fkin(q)
+        n = Ra @ self.tool_axis
+        b1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+        b1 /= np.linalg.norm(b1)
+        B = np.vstack([b1, np.cross(n, b1)])
+        return np.linalg.svd(np.vstack([Jv, B @ Jw]), compute_uv=False)[-1]
+
+    def sigma_gradient5(self, q, h=1e-6):
+        """d sigma5 / dq by central differences (B depends on q through n, so the analytic
+        column formula of sigma_gradient does not apply directly). 2n chain evaluations."""
+        g = np.zeros(self.n)
+        for j in range(self.n):
+            dq = np.zeros(self.n); dq[j] = h
+            g[j] = (self.sigma5(q + dq) - self.sigma5(q - dq)) / (2 * h)
+        return g, self.sigma5(q)
 
     # ---------------- statics: force duality (KinematicChain notes: same J) ----------------
     def static_torques(self, F, M=None, state=None, J=None):

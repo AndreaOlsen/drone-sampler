@@ -110,6 +110,10 @@ class ControllerDemo(Node):
         js = JointState()
         js.header.stamp = now
         js.name, js.position = list(self.ctrl.names), [float(v) for v in state.q]
+        jaw = self.script.jaw(self.t)
+        if jaw is not None:                     # gripper jaw (6-DOF arm), outside the IK chain
+            js.name.append(self.script.jaw_joint)
+            js.position.append(float(jaw))
         self.pub_js.publish(js)
 
         p_tip = self.ctrl.fkin(state)[0]

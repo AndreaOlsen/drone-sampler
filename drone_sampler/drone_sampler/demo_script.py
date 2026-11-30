@@ -58,6 +58,20 @@ def vee(S):
     return np.array([S[2, 1], S[0, 2], S[1, 0]])
 
 
+DOWN = np.array([0.0, 0.0, -1.0])
+
+
+def blend_dir(t, T, n0, n1):
+    """Tool-axis reference turning from n0 to n1 (quintic timing), and its angular velocity:
+    n = m/|m|, m = (1-s) n0 + s n1;  ndot = (I - n n^T) mdot / |m|;  w = n x ndot."""
+    n0, n1 = np.asarray(n0, float), np.asarray(n1, float)
+    s, sd = (x[0] for x in goto5(t, T, [0.0], [1.0]))
+    m = (1 - s) * n0 + s * n1
+    n = m / np.linalg.norm(m)
+    ndot = (np.eye(3) - np.outer(n, n)) @ (n1 - n0) * sd / np.linalg.norm(m)
+    return n, np.cross(n, ndot)
+
+
 @dataclass
 class Segment:
     name: str                     # phase name (shown in RViz)
@@ -71,6 +85,8 @@ class Segment:
     sample: int = None            # index of the sample being worked on
     yaw0: float = 0.0             # heading at segment start / end (quintic in between)
     yaw1: float = None
+    n0: np.ndarray = None         # tool-axis direction at start / end (5D primary task only)
+    n1: np.ndarray = None
 
 
 class DemoScript:
@@ -85,7 +101,12 @@ class DemoScript:
         self.ctrl = ctrl
         self.q_tuck = ctrl.joint_vector(ctrl.cfg.get("tuck"))
         self.q_reach = ctrl.q_goal.copy()
-        self.r_tuck = ctrl.chain.fkin(self.q_tuck)[0]            # tip offset in base_link
+        self.r_tuck, R_tuck = ctrl.chain.fkin(self.q_tuck)[:2]   # tip offset in base_link
+        self.n_tuck = R_tuck @ ctrl.tool_axis                     # tool axis when tucked
+        self.pointing = ctrl.m1 == 5                              # 5D: position + pointing
+        grip = ctrl.cfg.get("gripper") or {}
+        self.jaw_joint = grip.get("joint")
+        self.jaw_open, self.jaw_closed = grip.get("open", 0.0), grip.get("closed", 0.0)
         self.samples = [np.asarray(s["p"], float) for s in (samples or self.SAMPLES)]
         far_flags = [s["far"] for s in (samples or self.SAMPLES)]
 
@@ -109,7 +130,9 @@ class DemoScript:
             off = far if is_far else near
             hover = np.array([smp[0] - off * u[0], smp[1] - off * u[1], z_hover])
             self.hover_points.append(hover)
-            tip_tuck = hover + thrust_attitude(np.zeros(3), yaw_new) @ self.r_tuck   # level, facing it
+            R_lvl = thrust_attitude(np.zeros(3), yaw_new)          # level, facing the sample
+            tip_tuck = hover + R_lvl @ self.r_tuck
+            n_tuck = R_lvl @ self.n_tuck
             n = i + 1
             segs += [
                 S("transit", f"to sample {n}: turns to face it, leans into acceleration, brakes back",
@@ -120,20 +143,21 @@ class DemoScript:
             if not is_far:
                 segs += [
                     S("reach", f"sample {n}: arm reaches, drone holds its hover", 3.0, hover, hover,
-                      tip_tuck, smp, self.q_reach, i),
+                      tip_tuck, smp, self.q_reach, i, n0=n_tuck, n1=DOWN),
                     S("sample", f"sample {n}: tip on the sample, hover exact", 2.0, hover, hover,
-                      smp, smp, self.q_reach, i),
+                      smp, smp, self.q_reach, i, n0=DOWN, n1=DOWN),
                 ]
             else:
                 segs += [
                     S("reach (out of reach)", f"sample {n} is out of reach: the drone tilts and dips, "
-                      "tip stays exact", 4.0, hover, hover, tip_tuck, smp, self.q_reach, i),
+                      "tip stays exact", 4.0, hover, hover, tip_tuck, smp, self.q_reach, i,
+                      n0=n_tuck, n1=DOWN),
                     S("sample (gave way)", f"sample {n}: margin keeps sigma_min > 0, drone gave way",
-                      3.0, hover, hover, smp, smp, self.q_reach, i),
+                      3.0, hover, hover, smp, smp, self.q_reach, i, n0=DOWN, n1=DOWN),
                 ]
             segs += [
                 S("retract", "arm tucks back, drone returns to its hover point", 3.0, hover, hover,
-                  smp, tip_tuck, self.q_tuck, i),
+                  smp, tip_tuck, self.q_tuck, i, n0=DOWN, n1=n_tuck),
                 S("ascend", "climb to cruise height", Tv(hover, above), hover, above),
             ]
             prev = above
@@ -177,14 +201,31 @@ class DemoScript:
         seg, tau = self.segment(t)
         pB, vB, _ = quintic(tau, seg.T, seg.pB0, seg.pB1)
         Rd, wd = self.attitude(t)
+        n_tip = w_tip = None
         if seg.tip0 is None:                              # tip rides along, arm tucked
             r = Rd @ self.r_tuck
             p_tip, v_tip, q_goal = pB + r, vB + skew(wd) @ r, self.q_tuck
+            if self.pointing:                             # tool axis rides along too
+                n_tip, w_tip = Rd @ self.n_tuck, wd
         else:
             p_tip, v_tip, _ = quintic(tau, seg.T, seg.tip0, seg.tip1)
             q_goal = seg.q_goal
+            if self.pointing:
+                n_tip, w_tip = blend_dir(tau, seg.T, seg.n0, seg.n1)
         return seg.name, Refs(p_tip=p_tip, v_tip=v_tip, p_B=pB, v_B=vB, R_B=Rd, w_B=wd,
-                              q_goal=q_goal)
+                              q_goal=q_goal, n_tip=n_tip, w_tip=w_tip)
+
+    def jaw(self, t):
+        """Gripper jaw angle (or None without a gripper): open while reaching, closes during
+        the grab ('sample' phase), closed otherwise."""
+        if self.jaw_joint is None:
+            return None
+        seg, tau = self.segment(t)
+        if seg.name.startswith("reach"):
+            return self.jaw_open
+        if seg.name.startswith("sample"):
+            return goto5(tau, seg.T, [self.jaw_open], [self.jaw_closed])[0][0]
+        return self.jaw_closed
 
     def caption(self, t):
         return self.segment(t)[0].caption
