@@ -31,7 +31,13 @@
   </xacro:macro>
 
   <xacro:macro name="drone_body" params="body:=simple">
-    <link name="base_link">
+    <!-- Root link: no inertia (KDL ignores inertia on the root and robot_state_publisher
+         warns about it). The controller's T_B is world -> base_link; the body is fixed to it. -->
+    <link name="base_link"/>
+    <joint name="body_joint" type="fixed">
+      <parent link="base_link"/><child link="body"/>
+    </joint>
+    <link name="body">
       <xacro:if value="${body == 'sjtu'}">
         <!-- sjtu_drone body mesh (GPL-3, see meshes/sjtu/SOURCE.txt). Mesh spans z 0..0.11 m. -->
         <visual>

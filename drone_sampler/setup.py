@@ -20,7 +20,6 @@ setup(
     license="MIT",
     tests_require=["pytest"],
     entry_points={"console_scripts": [
-        "sampler = drone_sampler.sampler_node:main",
         "controller_demo = drone_sampler.controller_demo_node:main",
         "aerial_sampler = drone_sampler.aerial_sampler:main",
     ]},
