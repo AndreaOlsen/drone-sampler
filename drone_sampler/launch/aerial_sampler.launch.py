@@ -17,13 +17,14 @@ def nodes(context):
     me = get_package_share_directory("drone_sampler")
     body = LaunchConfiguration("body").perform(context)
     arm = LaunchConfiguration("arm").perform(context)
+    far_last = LaunchConfiguration("far_last").perform(context).lower() in ("true", "1")
     urdf = xacro.process_file(os.path.join(desc, "urdf", "drone_sampler.urdf.xacro"),
                               mappings={"body": body, "arm": arm}).toxml()
     return [
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              parameters=[{"robot_description": urdf}]),
         Node(package="drone_sampler", executable="aerial_sampler", output="screen",
-             parameters=[{"robot_description": urdf}]),
+             parameters=[{"robot_description": urdf, "far_last": far_last}]),
         Node(package="rviz2", executable="rviz2",
              arguments=["-d", os.path.join(me, "rviz", "aerial_sampler.rviz")]),
     ]
@@ -33,5 +34,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("body", default_value="simple", description="simple | sjtu"),
         DeclareLaunchArgument("arm", default_value="3dof", description="3dof | 6dof"),
+        DeclareLaunchArgument("far_last", default_value="true",
+                              description="last sample out of reach (drone tilts + dips): true | false"),
         OpaqueFunction(function=nodes),
     ])

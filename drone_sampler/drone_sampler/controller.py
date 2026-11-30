@@ -74,7 +74,7 @@ from dataclasses import dataclass, field
 import os
 import numpy as np
 
-from .kinematics import KinematicChain, rot_axis
+from .kinematics import KinematicChain, rot_axis, sigma5_gradient
 
 
 # ----------------------------------------------------------------------------------------
@@ -470,25 +470,12 @@ class Controller:
         g = (M * upper) @ v + (M.T * ~upper) @ v
         return g, S[k]
 
-    def sigma5(self, q):
-        """sigma_min of the arm's 5D (position + pointing) tip Jacobian [Jv; B Jw], B: two unit
-        vectors perpendicular to the tool axis n. sigma is independent of which B is picked
-        (any other choice is a rotation of those two rows), so it is a smooth function of q."""
+    def sigma_gradient5(self, q):
+        """sigma_min of the arm's 5D (position + pointing) tip Jacobian [Jv; B Jw] and its exact
+        gradient d sigma / dq (kinematics.sigma5_gradient: one fkin, chain-column formulas)."""
         _, Ra, Jv, Jw = self.chain.fkin(q)
-        n = Ra @ self.tool_axis
-        b1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
-        b1 /= np.linalg.norm(b1)
-        B = np.vstack([b1, np.cross(n, b1)])
-        return np.linalg.svd(np.vstack([Jv, B @ Jw]), compute_uv=False)[-1]
-
-    def sigma_gradient5(self, q, h=1e-6):
-        """d sigma5 / dq by central differences (B depends on q through n, so the analytic
-        column formula of sigma_gradient does not apply directly). 2n chain evaluations."""
-        g = np.zeros(self.n)
-        for j in range(self.n):
-            dq = np.zeros(self.n); dq[j] = h
-            g[j] = (self.sigma5(q + dq) - self.sigma5(q - dq)) / (2 * h)
-        return g, self.sigma5(q)
+        g, sig, _ = sigma5_gradient(Jv, Jw, Ra @ self.tool_axis)
+        return g, sig
 
     # ---------------- statics: force duality (KinematicChain notes: same J) ----------------
     def static_torques(self, F, M=None, state=None, J=None):

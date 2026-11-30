@@ -18,7 +18,7 @@
 import numpy as np
 from itertools import permutations
 
-from drone_sampler.kinematics import KinematicChain, rot_axis
+from drone_sampler.kinematics import KinematicChain, rot_axis, sigma5_gradient
 from drone_sampler.trajectory import goto5, duration_for
 
 
@@ -165,7 +165,7 @@ def damped_inverse(A, w, rank):
 #
 class Trajectory():
     # Initialization.
-    def __init__(self, urdf, samples=None, seed=None, arm=None):
+    def __init__(self, urdf, samples=None, seed=None, arm=None, far_last=FAR_LAST):
         # Which arm: from the URDF (the 6-DOF arm has a gripper_tip frame) unless given.
         self.arm = arm or ('6dof' if '"gripper_tip"' in urdf else '3dof')
         A = ARMS[self.arm]
@@ -189,7 +189,7 @@ class Trajectory():
                 np.random.seed(seed)
             balls   = random_balls()
             order   = shortest_order(balls)
-            samples = [(*balls[i], FAR_LAST and k == len(order)-1) for k, i in enumerate(order)]
+            samples = [(*balls[i], far_last and k == len(order)-1) for k, i in enumerate(order)]
         self.samples = [np.array([x, y, 0.0]) for x, y, _ in samples]
 
         # Mission segments:
@@ -334,19 +334,11 @@ class Trajectory():
         self.q   = np.clip(self.q + dt * qdot, lo, hi)
         return (self.q, qdot, self.pB, self.RB, ptip, ptipd, sig, umin, seg[0])
 
-    # sigma_min of the arm's 5D tip Jacobian [Jv; B Jw] and its gradient (central differences;
-    # B depends on q through the tool axis). sigma does not depend on which B is picked.
-    def sigma5(self, q):
+    # sigma_min of the arm's 5D tip Jacobian [Jv; B Jw], its gradient d sigma / dq (exact,
+    # from the chain columns, see kinematics.sigma5_gradient) and its direction (world).
+    def sigma_gradient5(self, q):
         _, Ra, Jv, Jw = self.chain.fkin(q)
-        J = np.vstack([Jv, perp_basis(Ra @ self.tool) @ Jw])
-        U, S, _ = np.linalg.svd(J)
-        return S[-1], U[:3, -1]
-
-    def sigma_gradient5(self, q, h=1e-6):
-        I = np.eye(self.n) * h
-        g = np.array([(self.sigma5(q + I[j])[0] - self.sigma5(q - I[j])[0]) / (2*h)
-                      for j in range(self.n)])
-        sig, u = self.sigma5(q)
+        g, sig, u = sigma5_gradient(Jv, Jw, Ra @ self.tool)
         return g, sig, self.RB @ u
 
     # Gripper jaw (6-DOF arm): open while reaching, closes during the grab, closed otherwise.
@@ -418,7 +410,9 @@ def main(args=None):
             super().__init__(name)
             self.future = future
             self.declare_parameter('robot_description', '')
-            self.traj = Trajectory(self.get_parameter('robot_description').value)
+            self.declare_parameter('far_last', FAR_LAST)
+            self.traj = Trajectory(self.get_parameter('robot_description').value,
+                                   far_last=bool(self.get_parameter('far_last').value))
             self.trail = []
             self.umin  = None                                 # last arrow direction
             self.pubjoint = self.create_publisher(JointState, '/joint_states', 10)

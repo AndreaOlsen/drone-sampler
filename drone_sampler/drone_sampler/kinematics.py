@@ -93,3 +93,36 @@ class KinematicChain:
                 Jv[:, i] = np.cross(e, p - pj)
                 Jw[:, i] = e
         return p, R, Jv, Jw
+
+
+def sigma5_gradient(Jv, Jw, n):
+    """Smallest singular value of the 5D (position + pointing) tip Jacobian, its gradient
+    d sigma / dq and its task-space direction (position part), from ONE fkin.
+
+    The 5D Jacobian is [Jv; B Jw] with B = two unit rows perpendicular to the tool axis n.
+    Its nonzero singular values equal those of M = [Jv; P Jw], P = I - n n^T = B^T B, so we
+    use M (no basis to pick). sigma = 5th singular value of M, and (SVD perturbation)
+        d sigma / dq_j = u^T (dM/dq_j) v,
+        dM/dq_j = [dJv/dq_j ; dP/dq_j Jw + P dJw/dq_j],
+    with the chain columns (KinematicChain notes):
+        dJv_i/dq_j = Jw_j x Jv_i (j < i),  Jw_i x Jv_j (j >= i)
+        dJw_i/dq_j = Jw_j x Jw_i (j < i),  0           (j >= i)
+        dn/dq_j    = Jw_j x n,   dP/dq_j = -(dn n^T + n dn^T).
+    Jv, Jw, n in the same frame (results are rotation invariant)."""
+    N = Jv.shape[1]
+    P = np.eye(3) - np.outer(n, n)
+    U, S, Vt = np.linalg.svd(np.vstack([Jv, P @ Jw]))
+    u, v, sig = U[:, 4], Vt[4], S[4]
+    a, b = Jw.T[:, None, :], Jv.T[None, :, :]
+    C = np.cross(a, b)                                    # C[j, i] = Jw_j x Jv_i
+    Wc = np.cross(a, Jw.T[None, :, :])                    # Wc[j, i] = Jw_j x Jw_i
+    upper = np.triu(np.ones((N, N), bool), 1)             # [j, i]: j < i
+    dJv = np.where(upper[:, :, None], C, np.transpose(C, (1, 0, 2)))   # [j, i, :]
+    dJw = np.where(upper[:, :, None], Wc, 0.0)
+    dn = np.cross(Jw.T, n)                                # [j, :]
+    uv, uw = u[:3], u[3:]
+    g = np.einsum('k,jik,i->j', uv, dJv, v)               # position rows
+    g += np.einsum('k,kl,jil,i->j', uw, P, dJw, v)        # P dJw
+    Jwv = Jw @ v
+    g -= (uw @ dn.T) * (n @ Jwv) + (uw @ n) * (dn @ Jwv)  # dP Jw
+    return g, sig, uv
