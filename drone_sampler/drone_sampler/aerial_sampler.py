@@ -420,6 +420,7 @@ def main(args=None):
             self.declare_parameter('robot_description', '')
             self.traj = Trajectory(self.get_parameter('robot_description').value)
             self.trail = []
+            self.umin  = None                                 # last arrow direction
             self.pubjoint = self.create_publisher(JointState, '/joint_states', 10)
             self.pubmark  = self.create_publisher(MarkerArray, '/aerial_sampler/markers', 10)
             self.tfbroad  = TransformBroadcaster(self)
@@ -476,6 +477,11 @@ def main(args=None):
             arr.append(mk(2, Marker.LINE_STRIP, (0.0, 0.72, 0.58, 0.9), (0.008, 0, 0),
                           pts=self.trail))
             # Singular direction u_min at the tip, length ~ 1/sigma_min; red below EPS.
+            # The SVD fixes u_min only up to its sign: keep the arrow's sign continuous,
+            # otherwise it flips up/down between frames although the arm moves smoothly.
+            if self.umin is not None and umin @ self.umin < 0:
+                umin = -umin
+            self.umin = umin
             L = float(np.clip(0.03 / max(sig, 1e-6), 0.12, 0.6))
             arr.append(mk(3, Marker.ARROW, (0.93, 0.2, 0.2, 1) if sig < EPS else
                           (0.2, 0.85, 0.4, 1), (0.025, 0.055, 0.08), pts=[ptip, ptip + L*umin]))

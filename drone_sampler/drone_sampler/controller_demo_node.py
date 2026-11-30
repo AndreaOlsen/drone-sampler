@@ -84,6 +84,7 @@ class ControllerDemo(Node):
         self.get_logger().info(f"arm joints: {self.ctrl.names}; demo lasts "
                                f"{self.script.duration:.1f} s")
         self.last_phase = None
+        self.u_prev = None              # last arrow direction (sign kept continuous)
 
     def update(self):
         phase, refs = self.script(self.t)
@@ -162,6 +163,9 @@ class ControllerDemo(Node):
             col = (0.2, 0.85, 0.4, 1.0)                            # healthy
         m = mk(4, Marker.ARROW, col, (0.025, 0.055, 0.08))
         u = d.u_min / max(np.linalg.norm(d.u_min), 1e-12)
+        if self.u_prev is not None and u @ self.u_prev < 0:   # SVD sign is arbitrary:
+            u = -u                                             # keep the arrow from flipping
+        self.u_prev = u
         m.points = [pt(p_tip), pt(p_tip + L * u)]
 
         top = refs.p_B + np.array([0.0, 0.0, 0.62])
