@@ -1,4 +1,11 @@
-# Project plan: aerial sampler (quadrotor + 3-DOF arm)
+# Project plan: aerial sampler (quadrotor + 3-DOF or 6-DOF arm)
+
+> **Update (integration):** the model changed since this plan was written. The drone pose is
+> now a transform `T_B` (no fictitious base joints), the controller is `controller.py`
+> (tip > hover + singularity margin > posture), the main code is `aerial_sampler.py`, and a
+> 6-DOF arm with gripper is available (`arm:=6dof`, 5D primary task). See the README.
+> `sampler_node.py`, `ik_controller.py` and `mission.py` were removed. Sections below are
+> the original plan, kept for the report.
 
 ## Goal
 The drone takes off, flies to N ground samples, hovers over each one and uses the arm to reach

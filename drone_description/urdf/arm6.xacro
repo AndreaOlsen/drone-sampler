@@ -1,0 +1,125 @@
+<?xml version="1.0"?>
+<!-- 6-DOF arm + gripper hanging below the drone (arm:=6dof).
+
+     q1 sh0  shoulder yaw    z        q4 el1  forearm roll  x
+     q2 sh1  shoulder pitch  y        q5 wr0  wrist pitch   y
+     q3 el0  elbow pitch     y        q6 wr1  wrist roll    x
+     f1x     gripper jaw (not part of the IK chain; opened/closed by the mission)
+
+     Joint frames follow the usual arm convention: local x runs ALONG each link, so the
+     roll joints (el1, wr1) spin about the link and the pitch joints about y. The shoulder
+     pitch frame is pitched +90 deg, so at q = 0 local x points straight down: the arm hangs
+     vertically, like the 3-DOF arm. The tool axis is +x of gripper_tip.
+
+     Lengths are parameters (the drawing gives no dimensions). Defaults keep the 3-DOF
+     arm's total length (0.63 m below the hub) so the same mission geometry works. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:property name="a6_mount" value="0.05"/>   <!-- hub to shoulder yaw         -->
+  <xacro:property name="a6_sh"    value="0.02"/>   <!-- shoulder yaw to pitch       -->
+  <xacro:property name="a6_upper" value="0.24"/>   <!-- upper arm: sh1 -> el0       -->
+  <xacro:property name="a6_fore1" value="0.08"/>   <!-- forearm:   el0 -> el1       -->
+  <xacro:property name="a6_fore2" value="0.14"/>   <!-- forearm:   el1 -> wr0       -->
+  <xacro:property name="a6_wrist" value="0.03"/>   <!-- wrist:     wr0 -> wr1       -->
+  <xacro:property name="a6_grip"  value="0.07"/>   <!-- gripper:   wr1 -> tip       -->
+
+  <!-- cylinder visual along local x, from x = 0 to x = L -->
+  <xacro:macro name="xlink" params="name L r mat">
+    <link name="${name}">
+      <visual>
+        <origin xyz="${L/2} 0 0" rpy="0 ${pi/2} 0"/>
+        <geometry><cylinder radius="${r}" length="${L}"/></geometry><material name="${mat}"/>
+      </visual>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="sampler_arm6" params="parent">
+
+    <!-- q1 sh0: shoulder yaw about body z -->
+    <link name="arm6_mount">
+      <visual><geometry><cylinder radius="0.03" length="0.03"/></geometry><material name="grey"/></visual>
+    </link>
+    <joint name="sh0" type="revolute">
+      <parent link="${parent}"/><child link="arm6_mount"/>
+      <origin xyz="0 0 ${-a6_mount}"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${-pi}" upper="${pi}" effort="5" velocity="3"/>
+    </joint>
+
+    <!-- q2 sh1: shoulder pitch. rpy pitch +90 deg: local x now points down. -->
+    <xacro:xlink name="upper_arm6" L="${a6_upper}" r="0.016" mat="dark"/>
+    <joint name="sh1" type="revolute">
+      <parent link="arm6_mount"/><child link="upper_arm6"/>
+      <origin xyz="0 0 ${-a6_sh}" rpy="0 ${pi/2} 0"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="${-pi/2}" upper="${pi/2}" effort="5" velocity="3"/>
+    </joint>
+
+    <!-- q3 el0: elbow pitch -->
+    <xacro:xlink name="elbow6" L="${a6_fore1}" r="0.014" mat="grey"/>
+    <joint name="el0" type="revolute">
+      <parent link="upper_arm6"/><child link="elbow6"/>
+      <origin xyz="${a6_upper} 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="-2.6" upper="2.6" effort="5" velocity="3"/>
+    </joint>
+
+    <!-- q4 el1: forearm roll (about the forearm) -->
+    <xacro:xlink name="forearm6" L="${a6_fore2}" r="0.012" mat="dark"/>
+    <joint name="el1" type="revolute">
+      <parent link="elbow6"/><child link="forearm6"/>
+      <origin xyz="${a6_fore1} 0 0"/>
+      <axis xyz="1 0 0"/>
+      <limit lower="${-pi}" upper="${pi}" effort="3" velocity="4"/>
+    </joint>
+
+    <!-- q5 wr0: wrist pitch -->
+    <xacro:xlink name="wrist6" L="${a6_wrist}" r="0.014" mat="grey"/>
+    <joint name="wr0" type="revolute">
+      <parent link="forearm6"/><child link="wrist6"/>
+      <origin xyz="${a6_fore2} 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="-2.4" upper="2.4" effort="3" velocity="4"/>
+    </joint>
+
+    <!-- q6 wr1: wrist roll (about the tool axis) -->
+    <xacro:xlink name="gripper6" L="${0.6*a6_grip}" r="0.02" mat="red"/>
+    <joint name="wr1" type="revolute">
+      <parent link="wrist6"/><child link="gripper6"/>
+      <origin xyz="${a6_wrist} 0 0"/>
+      <axis xyz="1 0 0"/>
+      <limit lower="${-pi}" upper="${pi}" effort="3" velocity="4"/>
+    </joint>
+
+    <!-- fixed lower jaw + moving upper jaw (f1x) -->
+    <link name="jaw_fixed6">
+      <visual>
+        <origin xyz="${0.2*a6_grip} 0 -0.008"/>
+        <geometry><box size="${0.4*a6_grip} 0.03 0.006"/></geometry><material name="dark"/>
+      </visual>
+    </link>
+    <joint name="jaw_fixed6_joint" type="fixed">
+      <parent link="gripper6"/><child link="jaw_fixed6"/>
+      <origin xyz="${0.6*a6_grip} 0 0"/>
+    </joint>
+    <link name="jaw6">
+      <visual>
+        <origin xyz="${0.2*a6_grip} 0 0.008"/>
+        <geometry><box size="${0.4*a6_grip} 0.03 0.006"/></geometry><material name="dark"/>
+      </visual>
+    </link>
+    <joint name="f1x" type="revolute">
+      <parent link="gripper6"/><child link="jaw6"/>
+      <origin xyz="${0.6*a6_grip} 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="-1.2" upper="0.0" effort="5" velocity="4"/>
+    </joint>
+
+    <!-- task frame between the jaws; tool axis = +x -->
+    <link name="gripper_tip"/>
+    <joint name="gripper_tip_joint" type="fixed">
+      <parent link="gripper6"/><child link="gripper_tip"/>
+      <origin xyz="${a6_grip} 0 0"/>
+    </joint>
+  </xacro:macro>
+</robot>

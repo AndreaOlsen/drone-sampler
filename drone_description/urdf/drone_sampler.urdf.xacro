@@ -1,24 +1,26 @@
 <?xml version="1.0"?>
 <!--
-  Aerial sampler: quadrotor + 3-DOF arm + sampler tip.
+  Aerial sampler: quadrotor + arm (arm:=3dof sampler tube | arm:=6dof gripper).
 
-  Kinematic model (9 DOF total):
-    world > x > y > z > yaw > pitch > roll > base_link   (6 virtual joints: free-flying drone)
-    base_link > arm_yaw > arm_shoulder > arm_elbow > sampler_tip   (3 real arm joints)
+  Kinematic model:
+    3dof: base_link > arm_yaw > arm_shoulder > arm_elbow > sampler_tip
+    6dof: base_link > sh0 > sh1 > el0 > el1 > wr0 > wr1 > gripper_tip   (+ jaw f1x off-chain)
 
-  Why virtual joints: a quadrotor has 6-DOF pose but only 4 independent inputs
-  (collective thrust + 3 torques). Position (x,y,z) and yaw are its differentially
-  flat outputs; roll/pitch are slaved to horizontal acceleration. Modelling the base
-  as 6 virtual joints makes the whole system ONE kinematic chain (FK + Jacobian);
-  the controller's secondary task keeps roll/pitch level (or at the flatness tilt).
+  The robot root is base_link. The drone's 6-DOF pose is NOT modelled with joints:
+  the controller stores it as a homogeneous transform T_B = (p_B, R_B) and broadcasts
+  world -> base_link on /tf. This replaces the earlier 6 fictitious joints
+  (x, y, z, yaw, pitch, roll).
 -->
 <robot name="drone_sampler" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <!-- body:=simple (primitive shapes)  |  body:=sjtu (sjtu_drone mesh, RViz only, no Gazebo) -->
   <xacro:arg name="body" default="simple"/>
+  <!-- arm:=3dof (yaw-pitch-pitch + sampler tube)  |  arm:=6dof (sh0..wr1 + gripper f1x) -->
+  <xacro:arg name="arm" default="3dof"/>
   <xacro:property name="pi" value="3.141592653589793"/>
   <xacro:include filename="drone_body.xacro"/>
   <xacro:include filename="arm.xacro"/>
+  <xacro:include filename="arm6.xacro"/>
 
   <material name="dark"><color rgba="0.15 0.15 0.18 1"/></material>
   <material name="orange"><color rgba="0.95 0.45 0.10 1"/></material>
@@ -26,50 +28,11 @@
   <material name="prop"><color rgba="0.2 0.6 0.9 0.6"/></material>
   <material name="red"><color rgba="0.9 0.1 0.1 1"/></material>
 
-  <link name="world"/>
-
-  <!-- ===== Virtual 6-DOF floating base: x, y, z, yaw, pitch, roll ===== -->
-  <link name="base_x"/>
-  <link name="base_y"/>
-  <link name="base_z"/>
-
-  <joint name="base_x_joint" type="prismatic">
-    <parent link="world"/><child link="base_x"/>
-    <axis xyz="1 0 0"/>
-    <limit lower="-20" upper="20" effort="100" velocity="3"/>
-  </joint>
-  <joint name="base_y_joint" type="prismatic">
-    <parent link="base_x"/><child link="base_y"/>
-    <axis xyz="0 1 0"/>
-    <limit lower="-20" upper="20" effort="100" velocity="3"/>
-  </joint>
-  <joint name="base_z_joint" type="prismatic">
-    <parent link="base_y"/><child link="base_z"/>
-    <axis xyz="0 0 1"/>
-    <limit lower="0" upper="10" effort="100" velocity="2"/>
-  </joint>
-  <!-- Orientation as Z-Y-X Euler angles: yaw, then pitch, then roll -->
-  <link name="base_yaw"/>
-  <link name="base_pitch"/>
-  <joint name="base_yaw_joint" type="continuous">
-    <parent link="base_z"/><child link="base_yaw"/>
-    <axis xyz="0 0 1"/>
-  </joint>
-  <joint name="base_pitch_joint" type="revolute">
-    <parent link="base_yaw"/><child link="base_pitch"/>
-    <axis xyz="0 1 0"/>
-    <limit lower="-0.6" upper="0.6" effort="100" velocity="3"/>
-  </joint>
-  <joint name="base_roll_joint" type="revolute">
-    <parent link="base_pitch"/><child link="base_link"/>
-    <axis xyz="1 0 0"/>
-    <limit lower="-0.6" upper="0.6" effort="100" velocity="3"/>
-  </joint>
-
   <!-- ===== Drone body (visual only; 4 props are fixed visuals) ===== -->
   <xacro:drone_body body="$(arg body)"/>
 
-  <!-- ===== 3-DOF arm + sampler, hung under the body ===== -->
-  <xacro:sampler_arm parent="base_link"/>
+  <!-- ===== Arm, hung under the body ===== -->
+  <xacro:if value="${'$(arg arm)' == '3dof'}"><xacro:sampler_arm parent="base_link"/></xacro:if>
+  <xacro:if value="${'$(arg arm)' == '6dof'}"><xacro:sampler_arm6 parent="base_link"/></xacro:if>
 
 </robot>

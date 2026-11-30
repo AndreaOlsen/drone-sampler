@@ -1,34 +1,16 @@
-"""Full demo: robot_state_publisher + sampler node + RViz.
-   ros2 launch drone_sampler demo.launch.py              # simple body
-   ros2 launch drone_sampler demo.launch.py body:=sjtu   # sjtu_drone mesh body
+"""Full demo = the main code (aerial_sampler): random samples, shortest order, task-priority IK.
+   ros2 launch drone_sampler demo.launch.py                       # 3-DOF arm, simple body
+   ros2 launch drone_sampler demo.launch.py arm:=6dof body:=sjtu  # 6-DOF arm, sjtu_drone mesh
+   Same as aerial_sampler.launch.py (kept so the old command still works).
 """
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
-from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
-import xacro
-
-
-def nodes(context):
-    desc = get_package_share_directory("drone_description")
-    me = get_package_share_directory("drone_sampler")
-    body = LaunchConfiguration("body").perform(context)
-    urdf = xacro.process_file(os.path.join(desc, "urdf", "drone_sampler.urdf.xacro"),
-                              mappings={"body": body}).toxml()
-    return [
-        Node(package="robot_state_publisher", executable="robot_state_publisher",
-             parameters=[{"robot_description": urdf}]),
-        Node(package="drone_sampler", executable="sampler", output="screen",
-             parameters=[os.path.join(me, "config", "samples.yaml")]),
-        Node(package="rviz2", executable="rviz2",
-             arguments=["-d", os.path.join(desc, "rviz", "view.rviz")]),
-    ]
+from launch.actions import IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 
 
 def generate_launch_description():
-    return LaunchDescription([
-        DeclareLaunchArgument("body", default_value="simple", description="simple | sjtu"),
-        OpaqueFunction(function=nodes),
-    ])
+    me = get_package_share_directory("drone_sampler")
+    return LaunchDescription([IncludeLaunchDescription(PythonLaunchDescriptionSource(
+        os.path.join(me, "launch", "aerial_sampler.launch.py")))])

@@ -1,0 +1,37 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Cell Size: 0.5
+      Plane Cell Count: 20
+      Enabled: true
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Topic:
+        Value: /robot_description
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+    - Class: rviz_default_plugins/MarkerArray
+      Name: ControllerDemo
+      Enabled: true
+      Topic:
+        Value: /controller_demo/markers
+  Global Options:
+    Fixed Frame: world
+    Background Color: 48; 48; 48
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 5.5
+      Focal Point: {X: 1.3, Y: -0.2, Z: 0.4}
+      Pitch: 0.45
+      Yaw: 4.2
+Window Geometry:
+  Width: 1600
+  Height: 1000
