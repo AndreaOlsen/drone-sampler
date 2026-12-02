@@ -52,6 +52,8 @@ FAR     = [False, False, True]          # True: hover point too far, sample out 
 Z_GROUND, Z_CRUISE, Z_HOVER = 0.19, 1.2, 0.55
 NEAR, AWAY = 0.15, 0.72                 # hover point this far short of the sample
 V_FLY, V_UPDOWN, W_YAW = 1.5, 0.6, 1.5  # peak speeds (m/s, m/s, rad/s)
+N_TREES, C_REP, D_REP  = 4, 0.6, 0.8    # trees: count, repulsion gain, range [m] (HW7 2(d))
+TREE_H, TREE_R         = 1.6, 0.08      # tree height (above cruise) and trunk radius [m]
 
 
 #
@@ -66,6 +68,11 @@ def inverse(J, kind, gamma):
 # Quintic duration so the peak speed 1.875 d/T stays below vmax (Trajectories Sec. 2.4).
 def duration(d, vmax):
     return max(2.0, 1.875 * np.linalg.norm(d) / vmax)
+
+# Distance from point p to the segment a-b (all xy).
+def segdist(p, a, b):
+    t = np.clip((p-a) @ (b-a) / max((b-a) @ (b-a), 1e-12), 0.0, 1.0)
+    return np.linalg.norm(p - (a + t*(b-a)))
 
 # Shortest yaw angle from psi0 toward the horizontal direction d (2DOFKinematics Sec. 6.1).
 def face(psi0, d):
@@ -114,6 +121,18 @@ class Trajectory():
                           ('land', duration(ground-cruise, V_UPDOWN), cruise, ground, psi1, psi1, None)]
         self.tstart = np.cumsum([0.0] + [seg[1] for seg in self.segments])
 
+        # Random trees: close to a flight line (so they matter), but not right on it,
+        # and away from home, the samples and every waypoint.
+        lines = [(seg[2][:2], seg[3][:2]) for seg in self.segments if seg[0] in ('transit', 'return')]
+        keep  = [ground[:2]] + [s[:2] for s in SAMPLES] + [seg[3][:2] for seg in self.segments]
+        self.trees = []
+        while len(self.trees) < N_TREES:
+            p = np.random.uniform([-0.5, -2.0], [3.2, 1.6])
+            dline = min(segdist(p, a, b) for (a, b) in lines)
+            if 0.15 < dline < 0.6 and min(np.linalg.norm(p - k) for k in keep) > 0.6 \
+               and min([np.linalg.norm(p - t) for t in self.trees] + [9.0]) > 1.2:
+                self.trees.append(p)
+
         # Initial state: drone on the ground, level; arm tucked.
         (self.pB, self.RB, self.q, self.done) = (ground, Reye(), QTUCK.copy(), set())
 
@@ -139,10 +158,21 @@ class Trajectory():
         (psi, psidot) = goto5(tau, T, psi0, psi1)
         (RBd, wBd)   = (Rotz(psi), psidot * nz())
 
+        # Tree repulsion (HW7 2(d)): F = (p - p_tree)/d^2 in xy, within D_REP of a trunk.
+        vrep = pzero()
+        for pt in self.trees:
+            dxy = self.pB[:2] - pt
+            d   = np.linalg.norm(dxy)
+            if d < D_REP:
+                vrep[:2] += C_REP * dxy / d**2
+        if np.linalg.norm(vBd) > 1e-3:       # steer sideways only: never brake against the path
+            vhat = vBd / np.linalg.norm(vBd)
+            vrep = vrep - (vrep @ vhat) * vhat
+
         # Desired tip position and tool axis.
         if tip is None:                         # arm tucked: the tip rides with the drone
-            r = RBd @ self.ptuck                # (KinematicChain Sec. 4.2.1, fixed transform)
-            (ptipd, vtipd) = (pBd + r, vBd + cross(wBd, r))
+            r = self.RB @ self.ptuck            # (KinematicChain Sec. 4.2.1, fixed transform)
+            (ptipd, vtipd) = (self.pB + r, vBd + vrep + cross(wBd, r))   # rides with the actual drone
             (nd, wd, qgoal) = (RBd @ self.ntuck, wBd, QTUCK)
         else:
             (tip0, tip1, n0, n1, q0, q1, i) = tip   # posture goal blended too (Trajectories Sec. 2.4)
@@ -176,7 +206,7 @@ class Trajectory():
 
         # Hover task: the drone pose, J = [I 0], e = [e_p, e_R] (InverseKinematics Sec. 4, 7).
         Jhov = np.hstack([np.eye(6), np.zeros((6,6))])
-        vhov = np.concatenate([vBd + LAM_HOVER * ep(pBd, self.pB), wBd + LAM_HOVER * eR(RBd, self.RB)])
+        vhov = np.concatenate([vBd + LAM_HOVER * ep(pBd, self.pB) + vrep, wBd + LAM_HOVER * eR(RBd, self.RB)])
 
         # Posture (GeneralizedInverse Sec. 3.3), drone part zero: pulls away from the joint limits
         # and keeps the elbow off the straight singularity (as in the damped-inverse homework).
@@ -275,6 +305,11 @@ class TrajectoryNode(Node):
         msgs = [marker(10+i, Marker.CYLINDER, (0.1, 0.8, 0.3, 1.0) if i in done else
                        (0.95, 0.65, 0.0, 1.0), (0.14, 0.14, 0.012), p=s)
                 for (i, s) in enumerate(SAMPLES)]
+        for (i, pt) in enumerate(self.trajectory.trees):      # trees: trunk + crown
+            msgs.append(marker(20+i, Marker.CYLINDER, (0.45, 0.3, 0.15, 1.0), (2*TREE_R, 2*TREE_R, TREE_H),
+                               p=pxyz(pt[0], pt[1], TREE_H/2)))
+            msgs.append(marker(30+i, Marker.SPHERE, (0.1, 0.55, 0.2, 1.0), (0.5, 0.5, 0.5),
+                               p=pxyz(pt[0], pt[1], TREE_H)))
         msgs.append(marker(1, Marker.SPHERE, (0.15, 0.5, 0.95, 0.9), (0.045,)*3, p=ptipd))
         L = float(np.clip(0.03 / max(sigma, 1e-6), 0.12, 0.6))   # long arrow = nearly singular
         msgs.append(marker(2, Marker.ARROW, (0.93, 0.2, 0.2, 1.0) if sigma < self.trajectory.gamma else

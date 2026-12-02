@@ -22,6 +22,9 @@ Visualization Manager:
       Enabled: true
       Topic:
         Value: /aerial_sampler/markers
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
   Global Options:
     Fixed Frame: world
     Background Color: 48; 48; 48
