@@ -1,11 +1,11 @@
 '''aerial_sampler.py
 
-   A quadrotor with a 6-DOF arm flies to three ground samples, hovers, reaches down with
-   the gripper, grabs, retracts and flies on.  The last sample is out of reach on purpose.
+   A quadrotor with a 6-DOF arm flies to three ground samples; it descends while the gripper
+   reaches down, grabs, then rises while the arm tucks.  The last sample is out of reach.
 
    u = [v_B, w_B, qdot] (drone 6 + arm 6).  The drone pose is the transform T_B = (p_B, R_B).
    qdot = J1# v1 + (I - J1# J1) [ J2# v2 + (I - J2# J2) qdot3 ]   (GeneralizedInverse Sec. 3)
-     1 = grab: tip position + pointing,  2 = hover,  3 = posture
+     1 = grab: tip position + pointing,  2 = hover (x, y, attitude),  3 = posture
 
    Node:        /aerial_sampler
    Publish:     /joint_states           sensor_msgs/JointState
@@ -87,9 +87,8 @@ class Trajectory():
         (ptuck, Rtuck, _, _) = self.chain.fkin(QTUCK)
         (self.ptuck, self.ntuck) = (ptuck, Rtuck @ TOOL)  # tucked tip and tool axis in base_link
 
-        # Segments: (name, T, drone p0, p1, yaw0, yaw1, tip) with tip = None (arm tucked)
-        # or (tip p0, p1, tool axis n0, n1, posture, sample).  All motions are quintic (Trajectories
-        # Sec. 2.4), so they start and end at rest and join smoothly (Trajectories Sec. 1.4).
+        # Segments (name, T, drone p0, p1, yaw0, yaw1, tip), tip = None (tucked) or (tip p0, p1,
+        # tool axis n0, n1, posture q0, q1, sample); quintic, joined at rest (Trajectories Sec. 1.4, 2.4).
         ground, cruise = pxyz(0, 0, Z_GROUND), pxyz(0, 0, Z_CRUISE)
         self.segments = [('idle', 1.0, ground, ground, 0, 0, None),
                          ('takeoff', duration(cruise-ground, V_UPDOWN), ground, cruise, 0, 0, None)]
@@ -99,16 +98,15 @@ class Trajectory():
             d     = (above - p) / np.linalg.norm(above - p)       # horizontal approach direction
             psi1  = face(psi, d)
             hover = above - (AWAY if far else NEAR) * d + pxyz(0, 0, Z_HOVER - Z_CRUISE)
-            tuck  = hover + Rotz(psi1) @ ptuck                   # tucked tip, drone level (3DFrames Sec. 3.3)
+            tuck  = above + Rotz(psi1) @ ptuck                   # tucked tip, drone above (3DFrames Sec. 3.3)
             ntuck = Rotz(psi1) @ self.ntuck
             Tfly  = max(duration(above-p, V_FLY), 1.875 * abs(psi1-psi) / W_YAW)
+            Tap   = max(duration(hover-above, V_UPDOWN), 4.0 if far else 3.0)  # drone + tip: one T (Traj. Sec. 3)
             self.segments += [
-                ('transit', Tfly, p, above, psi, psi1, None),
-                ('descend', duration(hover-above, V_UPDOWN), above, hover, psi1, psi1, None),
-                ('reach',   4.0 if far else 3.0, hover, hover, psi1, psi1, (tuck, s, ntuck, -nz(), QREACH, i)),
-                ('sample',  3.0 if far else 2.0, hover, hover, psi1, psi1, (s, s, -nz(), -nz(), QREACH, i)),
-                ('retract', 3.0, hover, hover, psi1, psi1, (s, tuck, -nz(), ntuck, QTUCK, i)),
-                ('ascend',  duration(above-hover, V_UPDOWN), hover, above, psi1, psi1, None)]
+                ('transit',  Tfly, p, above, psi, psi1, None),
+                ('approach', Tap, above, hover, psi1, psi1, (tuck, s, ntuck, -nz(), QTUCK, QREACH, i)),
+                ('sample',   3.0 if far else 2.0, hover, hover, psi1, psi1, (s, s, -nz(), -nz(), QREACH, QREACH, i)),
+                ('leave',    Tap, hover, above, psi1, psi1, (s, tuck, -nz(), ntuck, QREACH, QTUCK, i))]
             (p, psi) = (above, psi1)
         psi1 = face(psi, -p)
         self.segments += [('return', max(duration(cruise-p, V_FLY), 1.875*abs(psi1-psi)/W_YAW),
@@ -147,8 +145,8 @@ class Trajectory():
             (ptipd, vtipd) = (pBd + r, vBd + cross(wBd, r))
             (nd, wd, qgoal) = (RBd @ self.ntuck, wBd, QTUCK)
         else:
-            (tip0, tip1, n0, n1, qgoal, i) = tip
-            (ptipd, vtipd) = goto5(tau, T, tip0, tip1)
+            (tip0, tip1, n0, n1, q0, q1, i) = tip   # posture goal blended too (Trajectories Sec. 2.4)
+            (ptipd, vtipd, qgoal) = (*goto5(tau, T, tip0, tip1), goto5(tau, T, q0, q1)[0])
             # Turn the tool axis from n0 to n1 about the constant axis a = n0 x n1
             # (InverseKinematics Sec. 6.1):  n = Rot(a, alpha) n0,  w = a alphadot.
             a = cross(n0, n1)
@@ -178,14 +176,16 @@ class Trajectory():
 
         # Hover task: the drone pose, J = [I 0], e = [e_p, e_R] (InverseKinematics Sec. 4, 7).
         Jhov = np.hstack([np.eye(6), np.zeros((6,6))])
-        vhov = np.concatenate([vBd + LAM_HOVER * ep(pBd, self.pB),
-                               wBd + LAM_HOVER * eR(RBd, self.RB)])
+        vhov = np.concatenate([vBd + LAM_HOVER * ep(pBd, self.pB), wBd + LAM_HOVER * eR(RBd, self.RB)])
 
         # Posture (GeneralizedInverse Sec. 3.3), drone part zero: pulls away from the joint limits
         # and keeps the elbow off the straight singularity (as in the damped-inverse homework).
         qdot3 = np.concatenate([np.zeros(6), LAM_POST * (qgoal - self.q)])
 
-        (J1, v1, J2, v2) = (Jtip, vtip, Jhov, vhov)   # grab primary, hover secondary (GI Sec. 4(a))
+        # Hover without the z row: the drone's height is left to the null space (GI Sec. 3), where
+        # the posture (Sec. 3.3) bends the arm and the drone moves up/down to keep the tip on target.
+        rows = [0, 1, 3, 4, 5] if self.base == 'free' else range(6)
+        (J1, v1, J2, v2) = (Jtip, vtip, Jhov[rows], vhov[rows])   # grab primary (GI Sec. 4(a))
         # Demo base:=locked: the drone only follows its hover reference, the tip uses the
         # arm's columns alone (KinematicChain Sec. 6), so the far sample stretches the arm into
         # its singularity (GeneralizedInverse Sec. 2.5): pinv fails, the damped inverse is bounded.
@@ -210,7 +210,7 @@ class Trajectory():
         (cond, umin) = (np.linalg.cond(Jbar), U[:3, 4] / max(np.linalg.norm(U[:3, 4]), 1e-9))
 
         # Gripper jaw: open while reaching, closes during the grab (Trajectories Sec. 2.4).
-        jaw = {'reach': JAW[1], 'sample': goto5(tau, T, JAW[1], JAW[2])[0]}.get(name, JAW[2])
+        jaw = {'approach': JAW[1], 'sample': goto5(tau, T, JAW[1], JAW[2])[0]}.get(name, JAW[2])
         return (np.append(self.q, jaw), np.append(qdot, 0.0), self.pB, self.RB,
                 ptip, ptipd, S[4], cond, umin, name)
 

@@ -47,14 +47,15 @@ text line with the phase and the condition number.
 | Tip Jacobian | u = [v_B, w_B, qdot]: J = [I, -[p_tip - p_B]x, R_B Jv] (drone = fixed transform) | KinematicChain 4.2.1, 6 |
 | Pointing | tool axis n = x of the tip frame; the 2 rows use the tip's y and z axes, error n x n_d | 2DOFKinematics 5, 3DFrames 2.1, InverseKinematics 7 |
 | Reference velocities | v = v_d + lambda e, e_p and e_R, lambda = 0.1/dt | InverseKinematics 3.2, 4, 5, 7 |
-| Mission | quintic segments (start and end at rest), duration from 1.875 d / v_max | Trajectories 1.4, 2.4 |
+| Mission | quintic segments (start and end at rest), duration from 1.875 d / v_max; `approach` and `leave` move drone, tip and posture goal together over one T | Trajectories 1.4, 2.4, 3 |
 | Drone attitude | level, yaw psi(t) quintic, w = psidot z | InverseKinematics 6.2 |
 | Tool axis turn | n = Rot(a, alpha) n0, w = a alphadot, a = n0 x n1 | InverseKinematics 6.1 |
 | Priority | qdot = J1# v1 + (I - J1# J1)[J2# v2 + (I - J2# J2) qdot3] | GeneralizedInverse 3 |
 | Tasks | 1 = grab (tip position + pointing), 2 = hover, 3 = posture | GeneralizedInverse 3.1, 4(a) |
+| Hover | x, y and attitude only (5 rows); the drone's height comes from the null space, where the posture bends the arm and the drone moves up/down to keep the tip on target | GeneralizedInverse 3, 3.3 |
 | Posture | qdot3 = lambda (q_goal - q): pulls away from the joint limits and keeps the elbow off the straight singularity | GeneralizedInverse 3.3 |
 | Joint limits | read from the URDF `<limit>` tags, q clipped at the integration step | KinematicChain 3 |
-| base:=locked (demo) | the drone only follows its hover reference; the tip uses the arm's columns alone | KinematicChain 6, GeneralizedInverse 2.5 |
+| base:=locked (demo) | the drone only follows its full 6-row hover reference; the tip uses the arm's columns alone | KinematicChain 6, GeneralizedInverse 2.5 |
 | inverse:=pinv | Moore-Penrose, `np.linalg.pinv` | GeneralizedInverse 1.4 |
 | inverse:=damped | J# = J^T (J J^T + gamma^2 I)^-1, gamma = 0.1 (0.01 too small, 1.0 too large) | GeneralizedInverse 1.5, 2.5, 4(c) |
 | Condition number | cond(diag(1/L, 1/L, 1/L, 1, 1) J_arm), L = arm length, on `/condition` | GeneralizedInverse 1.6 |
