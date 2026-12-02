@@ -11,7 +11,8 @@
    Publish:     /joint_states           sensor_msgs/JointState
                 /tf                     world -> base_link
                 /aerial_sampler/markers visualization_msgs/MarkerArray
-   Parameters:  robot_description (URDF),  base free | locked,  inverse blend | pinv
+                /condition              std_msgs/Float64
+   Parameters:  robot_description (URDF), base free | locked, inverse damped | pinv, gamma
 '''
 import rclpy
 import numpy as np
@@ -20,13 +21,13 @@ from asyncio                    import Future
 from rclpy.node                 import Node
 from sensor_msgs.msg            import JointState
 from geometry_msgs.msg          import TransformStamped
-from std_msgs.msg               import Header
+from std_msgs.msg               import Header, Float64
 from visualization_msgs.msg     import Marker, MarkerArray
 from tf2_ros                    import TransformBroadcaster
 from urdf_parser_py.urdf        import Robot
 
-from utils.TransformHelpers     import *
-from utils.TrajectoryUtils      import goto5
+from drone_sampler.TransformHelpers import *
+from drone_sampler.TrajectoryUtils  import goto5
 from drone_sampler.KinematicChain import KinematicChain
 
 
@@ -37,7 +38,8 @@ RATE      = 100.0                       # Hz
 LAM       = 0.1 * RATE                  # error gain lambda = 0.1/dt (InverseKinematics Sec. 3.2)
 LAM_HOVER = 5.0                         # hover error gain (GeneralizedInverse Sec. 3.1)
 LAM_POST  = 2.0                         # posture gain      (GeneralizedInverse Sec. 3.3)
-GAMMA     = 0.08                        # blending level    (GeneralizedInverse Sec. 4(c))
+GAMMA     = 0.1                         # damping (GI Sec. 4(c)): 0.01 too small, 1.0 too large
+L_ARM     = 0.63                        # arm length (arm6.xacro): scales Jv for the condition number
 
 JOINTS = ['sh0', 'sh1', 'el0', 'el1', 'wr0', 'wr1']    # checked against the URDF by the chain
 QREACH = np.array([0.0, 0.4,  -1.6,  0.0, 1.2, 0.0])     # posture while reaching
@@ -53,15 +55,13 @@ V_FLY, V_UPDOWN, W_YAW = 1.5, 0.6, 1.5  # peak speeds (m/s, m/s, rad/s)
 
 
 #
-#   Inverses (GeneralizedInverse Sec. 1.4 and 1.6), via the SVD J = U S V^T
+#   Inverses: Moore-Penrose (GeneralizedInverse Sec. 1.4) or the damped inverse
+#   J^T (J J^T + gamma^2 I)^-1 (GeneralizedInverse Sec. 1.5, 2.5)
 #
-def inverse(J, kind):
-    U, S, VT = np.linalg.svd(J, full_matrices=False)
-    if kind == 'pinv':                  # Moore-Penrose: 1/s if s > 0 (rounding noise counts as 0)
-        Sinv = np.array([1/s if s > 1e-9 else 0.0 for s in S])
-    else:                               # explicit blending: 1/s if s >= gamma, s/gamma^2 if not
-        Sinv = np.array([1/s if s >= GAMMA else s/GAMMA**2 for s in S])
-    return VT.T @ np.diag(Sinv) @ U.T
+def inverse(J, kind, gamma):
+    if kind == 'pinv':
+        return np.linalg.pinv(J)
+    return J.T @ np.linalg.inv(J @ J.T + gamma**2 * np.eye(J.shape[0]))
 
 # Quintic duration so the peak speed 1.875 d/T stays below vmax (Trajectories Sec. 2.4).
 def duration(d, vmax):
@@ -77,8 +77,8 @@ def face(psi0, d):
 #
 class Trajectory():
     # Initialization.
-    def __init__(self, node, urdf, base='free', kind='blend'):
-        (self.base, self.kind) = (base, kind)
+    def __init__(self, node, urdf, base='free', kind='damped', gamma=GAMMA):
+        (self.base, self.kind, self.gamma) = (base, kind, gamma)
         # Kinematic chain of the arm, base_link -> gripper_tip (KinematicChain Sec. 4-6),
         # and the joint limits from the URDF <limit> tags (KinematicChain Sec. 3).
         self.chain = KinematicChain(node, 'base_link', 'gripper_tip', JOINTS)
@@ -169,31 +169,32 @@ class Trajectory():
         # (KinematicChain Sec. 4.2.1), the arm columns are Jv, Jw in world (KinematicChain Sec. 6).
         Jtipv = np.hstack([Reye(), -crossmat(ptip - self.pB), self.RB @ Jv])
         Jtipw = np.hstack([np.zeros((3,3)), Reye(), self.RB @ Jw])
-        # Pointing: the tool axis is a unit 3-vector (2DOFKinematics Sec. 5), ndot = w x n.
-        Jtip = np.vstack([Jtipv, -crossmat(n) @ Jtipw])
+        # Pointing (2DOFKinematics Sec. 5): rotations about the tip's y, z axes (3DFrames Sec. 2.1)
+        # turn the tool axis x, so 2 rows; error n x nd (InverseKinematics Sec. 7).
+        B    = R_from_T(Ttip)[:, 1:].T
+        Jtip = np.vstack([Jtipv, B @ Jtipw])
         # Reference velocities v = v_d + lambda e (InverseKinematics Sec. 3.2, 4).
-        vtip = np.concatenate([vtipd + LAM * ep(ptipd, ptip), cross(wd, nd) + LAM * ep(nd, n)])
+        vtip = np.concatenate([vtipd + LAM * ep(ptipd, ptip), B @ (wd + LAM * cross(n, nd))])
 
         # Hover task: the drone pose, J = [I 0], e = [e_p, e_R] (InverseKinematics Sec. 4, 7).
         Jhov = np.hstack([np.eye(6), np.zeros((6,6))])
         vhov = np.concatenate([vBd + LAM_HOVER * ep(pBd, self.pB),
                                wBd + LAM_HOVER * eR(RBd, self.RB)])
 
-        # Posture: joint goal, also the pull away from the joint limits (GeneralizedInverse
-        # Sec. 3.3); the drone part is zero.
+        # Posture (GeneralizedInverse Sec. 3.3), drone part zero: pulls away from the joint limits
+        # and keeps the elbow off the straight singularity (as in the damped-inverse homework).
         qdot3 = np.concatenate([np.zeros(6), LAM_POST * (qgoal - self.q)])
 
-        # Grabbing is the primary task, the hover secondary (GeneralizedInverse Sec. 4(a)).
-        (J1, v1, J2, v2) = (Jtip, vtip, Jhov, vhov)
+        (J1, v1, J2, v2) = (Jtip, vtip, Jhov, vhov)   # grab primary, hover secondary (GI Sec. 4(a))
         # Demo base:=locked: the drone only follows its hover reference, the tip uses the
         # arm's columns alone (KinematicChain Sec. 6), so the far sample stretches the arm into
-        # its singularity (GeneralizedInverse Sec. 2.5): pinv fails, blending stays bounded.
+        # its singularity (GeneralizedInverse Sec. 2.5): pinv fails, the damped inverse is bounded.
         if self.base == 'locked':
-            (J1, v1) = (np.hstack([np.zeros((6,6)), Jtip[:, 6:]]), vtip - Jtip[:, :6] @ vhov)
+            (J1, v1) = (np.hstack([np.zeros((5,6)), Jtip[:, 6:]]), vtip - Jtip[:, :6] @ vhov)
 
         # Nested null-space form (GeneralizedInverse Sec. 3).
         I = np.eye(12)
-        (J1inv, J2inv) = (inverse(J1, self.kind), inverse(J2, self.kind))
+        (J1inv, J2inv) = (inverse(J1, self.kind, self.gamma), inverse(J2, self.kind, self.gamma))
         u = J1inv @ v1 + (I - J1inv @ J1) @ (J2inv @ v2 + (I - J2inv @ J2) @ qdot3)
 
         # Integrate (InverseKinematics Sec. 3.2): p_B += dt v_B, R_B <- Rot(w/|w|, |w| dt) R_B
@@ -203,15 +204,15 @@ class Trajectory():
         self.RB = Rotn(wB / max(np.linalg.norm(wB), 1e-12), np.linalg.norm(wB) * dt) @ self.RB
         self.q = np.clip(self.q + dt * qdot, self.qmin, self.qmax)
 
-        # Singularity display: smallest singular value of the arm's tip Jacobian (5 of the
-        # 6 rows are independent) and its task direction (GeneralizedInverse Sec. 1.6, 2.5).
-        (U, S, _) = np.linalg.svd(Jtip[:, 6:])
-        (sigma, umin) = (S[4], U[:3, 4] / max(np.linalg.norm(U[:3, 4]), 1e-9))
+        # Condition number (translation scaled by L_ARM) and singular direction (GI Sec. 1.6).
+        Jbar = np.diag([1/L_ARM, 1/L_ARM, 1/L_ARM, 1, 1]) @ Jtip[:, 6:]
+        (U, S, _) = np.linalg.svd(Jbar)
+        (cond, umin) = (np.linalg.cond(Jbar), U[:3, 4] / max(np.linalg.norm(U[:3, 4]), 1e-9))
 
         # Gripper jaw: open while reaching, closes during the grab (Trajectories Sec. 2.4).
         jaw = {'reach': JAW[1], 'sample': goto5(tau, T, JAW[1], JAW[2])[0]}.get(name, JAW[2])
         return (np.append(self.q, jaw), np.append(qdot, 0.0), self.pB, self.RB,
-                ptip, ptipd, sigma, umin, name)
+                ptip, ptipd, S[4], cond, umin, name)
 
 
 #
@@ -222,16 +223,15 @@ class TrajectoryNode(Node):
     def __init__(self, name, future):
         super().__init__(name)
         self.future = future
-        for (par, default) in [('robot_description', ''), ('base', 'free'), ('inverse', 'blend')]:
-            self.declare_parameter(par, default)
-        (urdf, base, kind) = (self.get_parameter(par).value
-                              for par in ('robot_description', 'base', 'inverse'))
-        self.trajectory = Trajectory(self, urdf, base, kind)
+        pars = [('robot_description', ''), ('base', 'free'), ('inverse', 'damped'), ('gamma', GAMMA)]
+        (urdf, base, kind, gamma) = (self.declare_parameter(*par).value for par in pars)
+        self.trajectory = Trajectory(self, urdf, base, kind, gamma)
         self.jointnames = self.trajectory.jointnames()
 
         # Publishers: joint states, the drone transform, the markers.
         self.pubjoint = self.create_publisher(JointState, '/joint_states', 10)
         self.pubmark  = self.create_publisher(MarkerArray, '/aerial_sampler/markers', 10)
+        self.pubcond  = self.create_publisher(Float64, '/condition', 10)
         self.tfbroad  = TransformBroadcaster(self)
         self.get_logger().info("Waiting for a /joint_states subscriber...")
         while not self.count_subscribers('/joint_states'):
@@ -241,7 +241,7 @@ class TrajectoryNode(Node):
         self.t   = -self.dt
         self.now = self.get_clock().now()
         self.timer = self.create_timer(self.dt, self.update)
-        self.get_logger().info("Running base:=%s inverse:=%s" % (base, kind))
+        self.get_logger().info("Running base:=%s inverse:=%s gamma:=%g" % (base, kind, gamma))
 
     # Update: evaluate the trajectory, publish joints, transform and markers.
     def update(self):
@@ -251,18 +251,19 @@ class TrajectoryNode(Node):
         if out is None:
             self.future.set_result("Trajectory has ended")
             return
-        (q, qdot, pB, RB, ptip, ptipd, sigma, umin, phase) = out
+        (q, qdot, pB, RB, ptip, ptipd, sigma, cond, umin, phase) = out
         header = Header(stamp=self.now.to_msg(), frame_id='world')
         self.pubjoint.publish(JointState(name=self.jointnames, position=q.tolist(),
                                          velocity=qdot.tolist(), header=header))
         tf = TransformStamped(header=header, child_frame_id='base_link')
         tf.transform = Transform_from_Rp(RB, pB)
         self.tfbroad.sendTransform(tf)
+        self.pubcond.publish(Float64(data=float(cond)))
         if round(self.t * RATE) % 5 == 0:      # markers at 20 Hz
-            self.pubmark.publish(self.markers(header, pB, ptip, ptipd, sigma, umin, phase))
+            self.pubmark.publish(self.markers(header, pB, ptip, ptipd, sigma, cond, umin, phase))
 
     # Markers: samples (green when done), tip target, singular direction, one text line.
-    def markers(self, header, pB, ptip, ptipd, sigma, umin, phase):
+    def markers(self, header, pB, ptip, ptipd, sigma, cond, umin, phase):
         def marker(id, type, rgba, scale, p=pzero(), points=()):
             m = Marker(header=header, ns='aerial_sampler', id=id, type=type)
             m.pose.position, m.pose.orientation.w = Point_from_p(p), 1.0
@@ -276,10 +277,10 @@ class TrajectoryNode(Node):
                 for (i, s) in enumerate(SAMPLES)]
         msgs.append(marker(1, Marker.SPHERE, (0.15, 0.5, 0.95, 0.9), (0.045,)*3, p=ptipd))
         L = float(np.clip(0.03 / max(sigma, 1e-6), 0.12, 0.6))   # long arrow = nearly singular
-        msgs.append(marker(2, Marker.ARROW, (0.93, 0.2, 0.2, 1.0) if sigma < GAMMA else
+        msgs.append(marker(2, Marker.ARROW, (0.93, 0.2, 0.2, 1.0) if sigma < self.trajectory.gamma else
                            (0.2, 0.85, 0.4, 1.0), (0.025, 0.055, 0.08), points=[ptip, ptip + L*umin]))
         text = marker(3, Marker.TEXT_VIEW_FACING, (1.0,)*4, (0.0, 0.0, 0.1), p=pB + pxyz(0, 0, 0.5))
-        text.text = "%s   sigma_min %.3f" % (phase, sigma)
+        text.text = "%s   condition %.1f" % (phase, cond)
         return MarkerArray(markers=msgs + [text])
 
 

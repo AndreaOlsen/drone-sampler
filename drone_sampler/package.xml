@@ -2,7 +2,7 @@
 <package format="3">
   <name>drone_sampler</name>
   <version>0.1.0</version>
-  <description>Aerial sampler: mission and task-priority velocity IK (course helper files in utils/)</description>
+  <description>Aerial sampler: mission and task-priority velocity IK</description>
   <maintainer email="team@example.com">Andrea, Felix, Alya</maintainer>
   <license>MIT</license>
   <exec_depend>rclpy</exec_depend>
