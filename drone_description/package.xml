@@ -2,7 +2,7 @@
 <package format="3">
   <name>drone_description</name>
   <version>0.1.0</version>
-  <description>URDF/xacro of a quadrotor with a 3-DOF sampling arm</description>
+  <description>URDF/xacro of a quadrotor with a 6-DOF sampling arm and gripper</description>
   <maintainer email="team@example.com">Andrea, Felix, Alya</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>

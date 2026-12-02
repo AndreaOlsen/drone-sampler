@@ -1,25 +1,16 @@
 <?xml version="1.0"?>
 <!--
-  Aerial sampler: quadrotor + arm (arm:=3dof sampler tube | arm:=6dof gripper).
+  Aerial sampler: quadrotor + 6-DOF arm with gripper.
 
-  Kinematic model:
-    3dof: base_link > arm_yaw > arm_shoulder > arm_elbow > sampler_tip
-    6dof: base_link > sh0 > sh1 > el0 > el1 > wr0 > wr1 > gripper_tip   (+ jaw f1x off-chain)
+  Kinematic chain: base_link > sh0 > sh1 > el0 > el1 > wr0 > wr1 > gripper_tip   (+ jaw f1x)
 
   The robot root is base_link. The drone's 6-DOF pose is NOT modelled with joints:
-  the controller stores it as a homogeneous transform T_B = (p_B, R_B) and broadcasts
-  world -> base_link on /tf. This replaces the earlier 6 fictitious joints
-  (x, y, z, yaw, pitch, roll).
+  the node stores it as a transform T_B = (p_B, R_B) and broadcasts world -> base_link on /tf.
 -->
 <robot name="drone_sampler" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <!-- body:=simple (primitive shapes)  |  body:=sjtu (sjtu_drone mesh, RViz only, no Gazebo) -->
-  <xacro:arg name="body" default="simple"/>
-  <!-- arm:=3dof (yaw-pitch-pitch + sampler tube)  |  arm:=6dof (sh0..wr1 + gripper f1x) -->
-  <xacro:arg name="arm" default="3dof"/>
   <xacro:property name="pi" value="3.141592653589793"/>
   <xacro:include filename="drone_body.xacro"/>
-  <xacro:include filename="arm.xacro"/>
   <xacro:include filename="arm6.xacro"/>
 
   <material name="dark"><color rgba="0.15 0.15 0.18 1"/></material>
@@ -29,10 +20,9 @@
   <material name="red"><color rgba="0.9 0.1 0.1 1"/></material>
 
   <!-- ===== Drone body (visual only; 4 props are fixed visuals) ===== -->
-  <xacro:drone_body body="$(arg body)"/>
+  <xacro:drone_body/>
 
   <!-- ===== Arm, hung under the body ===== -->
-  <xacro:if value="${'$(arg arm)' == '3dof'}"><xacro:sampler_arm parent="base_link"/></xacro:if>
-  <xacro:if value="${'$(arg arm)' == '6dof'}"><xacro:sampler_arm6 parent="base_link"/></xacro:if>
+  <xacro:sampler_arm6 parent="base_link"/>
 
 </robot>

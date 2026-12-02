@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- 6-DOF arm + gripper hanging below the drone (arm:=6dof).
+<!-- 6-DOF arm + gripper hanging below the drone.
 
      q1 sh0  shoulder yaw    z        q4 el1  forearm roll  x
      q2 sh1  shoulder pitch  y        q5 wr0  wrist pitch   y
@@ -9,10 +9,9 @@
      Joint frames follow the usual arm convention: local x runs ALONG each link, so the
      roll joints (el1, wr1) spin about the link and the pitch joints about y. The shoulder
      pitch frame is pitched +90 deg, so at q = 0 local x points straight down: the arm hangs
-     vertically, like the 3-DOF arm. The tool axis is +x of gripper_tip.
+     vertically. The tool axis is +x of gripper_tip.
 
-     Lengths are parameters (the drawing gives no dimensions). Defaults keep the 3-DOF
-     arm's total length (0.63 m below the hub) so the same mission geometry works. -->
+     Lengths are parameters (the drawing gives no dimensions); total 0.63 m below the hub. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <xacro:property name="a6_mount" value="0.05"/>   <!-- hub to shoulder yaw         -->

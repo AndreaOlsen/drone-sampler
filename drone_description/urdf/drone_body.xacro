@@ -1,6 +1,5 @@
 <?xml version="1.0"?>
-<!-- Simple primitive-geometry quadrotor (no external meshes, no license issues).
-     To use a nicer mesh, swap the hub visual for e.g. sjtu_drone's quadrotor_4.dae (GPL-3). -->
+<!-- Simple primitive-geometry quadrotor (no external meshes). -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <xacro:property name="arm_len" value="0.22"/>   <!-- hub centre to rotor centre [m] -->
@@ -30,7 +29,7 @@
     </joint>
   </xacro:macro>
 
-  <xacro:macro name="drone_body" params="body:=simple">
+  <xacro:macro name="drone_body" params="">
     <!-- Root link: no inertia (KDL ignores inertia on the root and robot_state_publisher
          warns about it). The controller's T_B is world -> base_link; the body is fixed to it. -->
     <link name="base_link"/>
@@ -38,32 +37,21 @@
       <parent link="base_link"/><child link="body"/>
     </joint>
     <link name="body">
-      <xacro:if value="${body == 'sjtu'}">
-        <!-- sjtu_drone body mesh (GPL-3, see meshes/sjtu/SOURCE.txt). Mesh spans z 0..0.11 m. -->
-        <visual>
-          <origin xyz="0 0 0.04"/>
-          <geometry><mesh filename="package://drone_description/meshes/sjtu/quadrotor_4.dae"/></geometry>
-        </visual>
-      </xacro:if>
-      <xacro:if value="${body == 'simple'}">
-        <visual>
-          <geometry><box size="0.16 0.16 0.06"/></geometry>
-          <material name="orange"/>
-        </visual>
-      </xacro:if>
+      <visual>
+        <geometry><box size="0.16 0.16 0.06"/></geometry>
+        <material name="orange"/>
+      </visual>
       <inertial>
         <mass value="1.5"/>
         <inertia ixx="0.03" iyy="0.03" izz="0.05" ixy="0" ixz="0" iyz="0"/>
       </inertial>
     </link>
 
-    <xacro:if value="${body == 'simple'}">
-      <xacro:property name="d" value="${arm_len*0.7071}"/>
-      <xacro:rotor name="rotor_fl" x="${ d}" y="${ d}"/>
-      <xacro:rotor name="rotor_fr" x="${ d}" y="${-d}"/>
-      <xacro:rotor name="rotor_bl" x="${-d}" y="${ d}"/>
-      <xacro:rotor name="rotor_br" x="${-d}" y="${-d}"/>
-    </xacro:if>
+    <xacro:property name="d" value="${arm_len*0.7071}"/>
+    <xacro:rotor name="rotor_fl" x="${ d}" y="${ d}"/>
+    <xacro:rotor name="rotor_fr" x="${ d}" y="${-d}"/>
+    <xacro:rotor name="rotor_bl" x="${-d}" y="${ d}"/>
+    <xacro:rotor name="rotor_br" x="${-d}" y="${-d}"/>
 
     <!-- landing skids -->
     <link name="skids">
