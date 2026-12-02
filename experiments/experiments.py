@@ -4,7 +4,7 @@
 
 Each scenario runs the same references through the IK modes of controller.py:
     pinv               flat stack [J1; J2], Moore-Penrose           ("it fails")
-    damped             flat stack, adaptive damped least squares     ("bounded, but wrong trade")
+    damped             flat stack, damped inverse s/(s^2+gamma^2)     ("bounded, but wrong trade")
     priority           damped + null-space priority, restricted form ("our fix")
     priority-projected damped + the notes' simple projected form     (comparison)
 Priority stack (both priority forms):  tip > (hover + singularity margin) > posture
@@ -130,7 +130,7 @@ def plot_scenario(name, title, logs, smin_label, extra_note=""):
         ("qd_cmd", "Commanded arm speed |qdot| (pre-limit)", "rad/s", True),
         ("smin", f"sigma_min ({smin_label})", "sigma_min", True),
         ("cond", f"Condition number ({smin_label})", "kappa", True),
-        ("gamma", "Damping gamma actually used", "gamma", False),
+        ("gamma", "gamma in use (damped: always; blend: some s < gamma)", "gamma", False),
     ]
     for ax, (key, ttl, yl, lg) in zip(axs.flat, panels):
         for lab, lg_ in logs.items():

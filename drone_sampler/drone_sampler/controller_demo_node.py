@@ -11,7 +11,7 @@ Loop @100 Hz:
         thrust direction (body z, shows the lean into acceleration and the give-way tilt),
         and the SINGULAR DIRECTION u_min of the arm's tip Jacobian at the tip:
         length ~ 1/sigma_min (min 0.12 m, max 0.6 m); green: sigma_min healthy,
-        orange: singularity margin active, red: sigma_min below eps.
+        orange: singularity margin active, red: sigma_min below gamma.
         Two text lines above the drone: what to notice, and the numbers.
 
 Parameters: robot_description (string, from the launch file), config (yaml path), rate.
@@ -74,7 +74,7 @@ class ControllerDemo(Node):
         self.script = DemoScript(self.ctrl)
         self.script.initial_state()
         self.t, self.k, self.trail, self.done = 0.0, 0, [], set()
-        self.eps = self.ctrl.cfg["eps"]
+        self.gamma = self.ctrl.cfg["gamma"]
         self.margin_hi = 1.25 * self.ctrl.cfg["sigma_margin"]
 
         self.tf = TransformBroadcaster(self)
@@ -155,7 +155,7 @@ class ControllerDemo(Node):
 
         # singular direction of the arm's tip Jacobian: long arrow = close to singular
         L = float(np.clip(ARROW_GAIN / max(d.sigma_min, 1e-6), ARROW_MIN, ARROW_MAX))
-        if d.sigma_min < self.eps:
+        if d.sigma_min < self.gamma:
             col = (0.93, 0.2, 0.2, 1.0)                            # near singular
         elif d.sigma_min < self.margin_hi:
             col = (1.0, 0.55, 0.1, 1.0)                            # margin active

@@ -19,8 +19,7 @@ controller:
   lam_posture: 2.0
   sigma_margin: 0.08           # singularity margin (stacked with the hover): ramps in below 1.25 x this
   lam_margin: 5.0              # its gain; >= ~8 out-weighs the hover (arm-yaw flip in scenario b)
-  eps: 0.08                    # adaptive damping starts below this singular value (posture: 0.164)
-  gamma0: 0.08                 # damping at sigma_min = 0
+  gamma: 0.08                  # blending level, GeneralizedInverse Sec. 1.6 / 4(c) (posture sigma_min: 0.164)
   lock_base: false
   posture:                     # arm posture goal [rad]; bent, sigma_min(Jv) = 0.164 (max over workspace ~0.18)
     arm_yaw: 0.0

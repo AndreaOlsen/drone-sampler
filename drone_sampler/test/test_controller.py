@@ -118,13 +118,22 @@ def test_near_singularity_pinv_explodes_damped_bounded():
 
 
 def test_svd_inverse_modes():
-    J = np.diag([1.0, 1e-6])
+    """Each rule against the GeneralizedInverse Sec. 1.6 table, s# per singular value."""
+    g = 0.08
+    S = np.array([1.0, 0.5, 0.05, 1e-6, 0.0])     # above, above, below, below gamma, zero
+    J = np.diag(S)
     Jp, ip = svd_inverse(J, "pinv")
-    Jd, idm = svd_inverse(J, "damped", eps=0.08, gamma0=0.08)
-    assert Jp[1, 1] > 1e5 and ip.gamma == 0
-    assert Jd[1, 1] < 1.0 and idm.gamma > 0.07
-    Jd2, i2 = svd_inverse(np.diag([1.0, 0.5]), "damped")       # far from singular
-    assert i2.gamma == 0 and np.allclose(Jd2, np.diag([1.0, 2.0]))
+    Jd, idm = svd_inverse(J, "damped", gamma=g)
+    Jb, ib = svd_inverse(J, "blend", gamma=g)
+    pinv = [1.0, 2.0, 20.0, 1e6, 0.0]                                    # 1/s, 0 if s = 0
+    damped = S / (S**2 + g**2)                                           # s/(s^2 + gamma^2)
+    blend = [1.0, 2.0, 0.05 / g**2, 1e-6 / g**2, 0.0]                    # 1/s | s/gamma^2
+    assert np.allclose(np.diag(Jp), pinv) and np.allclose(np.diag(Jd), damped)
+    assert np.allclose(np.diag(Jb), blend)
+    assert np.abs(Jb).max() <= 1 / g + 1e-12                             # largest gain 1/gamma
+    assert ip.gamma == 0 and idm.gamma == g and ib.gamma == g
+    Jb2, ib2 = svd_inverse(np.diag([1.0, 0.5]), "blend", gamma=g)        # far from singular:
+    assert ib2.gamma == 0 and np.allclose(Jb2, np.diag([1.0, 2.0]))     # exact inverse
 
 
 def test_unreachable_drone_locked_tip_goes_to_closest_point():
@@ -165,7 +174,7 @@ def test_weight_matrix_prefers_arm():
     share = []
     for wb in [1.0, 100.0]:
         c.set_weights(np.r_[wb * np.ones(6), np.ones(c.n)])
-        u = weighted_inverse(J1, c.Wih, "damped", c.cfg["eps"], c.cfg["gamma0"])[0] @ v1
+        u = weighted_inverse(J1, c.Wih, "blend", c.cfg["gamma"])[0] @ v1
         assert np.allclose(J1 @ u, v1)
         share.append(np.linalg.norm(u[:6]) / np.linalg.norm(u))
     assert share[1] < 0.2 * share[0]

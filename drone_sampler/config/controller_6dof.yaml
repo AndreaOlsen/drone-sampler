@@ -18,8 +18,7 @@ controller:
   lam_posture: 2.0
   sigma_margin: 0.08           # margin on sigma_min of the arm's 5D tip Jacobian; ramps in below 0.1
   lam_margin: 8.0              # its gain (6-DOF: 8 keeps sigma5 >= 0.028 out of reach; 5 -> 0.020)
-  eps: 0.08                    # damping starts below this singular value (6-DOF 5D posture: 0.111)
-  gamma0: 0.08                 # damping at sigma_min = 0
+  gamma: 0.08                  # blending level, GeneralizedInverse Sec. 1.6 / 4(c) (5D posture sigma_min: 0.111)
   lock_base: false
   posture:                     # reaching posture [rad]; sh1 + el0 + wr0 = 0 -> tool straight down
     sh0: 0.0

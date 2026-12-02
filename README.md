@@ -94,7 +94,7 @@ u = [v_B, w_B, qdot_arm]          J_tip = [[I, -[p_tip - p_B]x, R_B Jv_arm],
 **Hover attitude reference (demo).** Like a real quadrotor (differential flatness), the demo builds the drone's attitude reference from the spline acceleration: thrust direction `b3 = (a + g z)/|a + g z|`, heading fixed. The angular velocity follows the IK notes §6, `[w]x = Rdot R^T`. The drone leans forward when speeding up and back when braking.
 
 `mode: damped+priority` (default) computes `u = J1# v1 + N1 (J2 N1)# (v2 - J2 u1) + N12 (J3 N12)# (...)` (implemented as a loop over the levels).
-- Each level is solved as **damped weighted least squares**, `argmin ||S(v - J u)||^2 + gamma^2 ||u||^2` with `S = diag(sqrt(w))` (row weights: hover weights, margin weight `h^2`). The adaptive damping `gamma^2 = gamma0^2 (1 - (s/eps)^2)` uses the smallest singular value `s = sigma_r` of the **unweighted** level Jacobian, with `r = min(rows, rank of the higher levels' null space)` (a level with more rows than free DOFs is overdetermined, not singular). Row weights therefore never look like a singularity: `gamma = 0` in a normal hover and only rises near a real one.
+- Each level scales its rows by `S = diag(sqrt(w))` (row weights: hover weights, margin weight `h^2`; GeneralizedInverse Sec. 2) and inverts `S J` with the **explicit blending** of GeneralizedInverse Sec. 1.6: `s# = 1/s` if `s >= gamma`, `s# = s/gamma^2` if `s < gamma`, one constant `gamma = 0.08` (Sec. 4(c): as small as we let a singular value go; the largest gain is `1/gamma`). Away from singularities the inverse is exact; `s = 0` maps to 0.
 - Null-space projectors are exact (Moore-Penrose).
 - Near an arm singularity the hover task gives way only along the singular direction. No if-statement does this.
 - `pinv` and `damped` solve the flat stack `[J1; J2]` (the "before" picture). `priority_form: projected` is the notes' simple form `J1# v1 + N1 [J2# v2 + N2 J3# v3]`, kept for comparison.
@@ -110,7 +110,7 @@ state, diag = ctrl.step(t, dt, Refs(p_tip=..., v_tip=..., p_B=..., v_B=..., R_B=
 ```
 Only `p_tip` and `p_B` are required. Velocities default to 0, `R_B` defaults to level, and `q_goal` defaults to the config posture.
 
-**Config** (`drone_sampler/config/controller.yaml`): all arm-specific numbers live here (tip link, 3D/5D task, posture and tuck by joint name, wrist joints, gains, `eps`/`gamma0`, `sigma_margin`/`lam_margin`, velocity limits). A different arm needs only a different URDF and this file. The test `test_any_arm_from_urdf_config_only` runs a 6-DOF arm with the 5D task.
+**Config** (`drone_sampler/config/controller.yaml`): all arm-specific numbers live here (tip link, 3D/5D task, posture and tuck by joint name, wrist joints, gains, `gamma`, `sigma_margin`/`lam_margin`, velocity limits). A different arm needs only a different URDF and this file. The test `test_any_arm_from_urdf_config_only` runs a 6-DOF arm with the 5D task.
 
 **Extending**
 - New arm: a new URDF arm plus updated `tip_link`, `posture`, `tuck`, `wrist_joints` and `primary: position+pointing` in the yaml. No code change.
@@ -127,7 +127,7 @@ python3 -m venv .venv && .venv/bin/pip install numpy matplotlib pytest xacro pyy
 ros2 launch drone_sampler controller_demo.launch.py [arm:=6dof] [body:=sjtu]
 ```
 
-**Demo mission** (`demo_script.py`, about 56 s): take off, then visit 3 fixed samples in a fixed order, turning to face each sample during the transit (so the arm reaches forward). Samples 1 and 2 are normal (hover + reach); the hover point of sample 3 is deliberately too far, so the drone tilts and dips while the tip stays exact. Then return and land. The visit order and references come from the mission planner in the integrated version; `DemoScript.__call__` returning `Refs` every 10 ms is exactly where it plugs in. RViz shows the samples (they turn green once sampled), the tip target, the hover reference (translucent, oriented), the whole tip trail, the thrust direction, and the singular direction `u_min` (green = healthy, orange = margin active, red = sigma_min < eps), plus two text lines with what to notice and the numbers.
+**Demo mission** (`demo_script.py`, about 56 s): take off, then visit 3 fixed samples in a fixed order, turning to face each sample during the transit (so the arm reaches forward). Samples 1 and 2 are normal (hover + reach); the hover point of sample 3 is deliberately too far, so the drone tilts and dips while the tip stays exact. Then return and land. The visit order and references come from the mission planner in the integrated version; `DemoScript.__call__` returning `Refs` every 10 ms is exactly where it plugs in. RViz shows the samples (they turn green once sampled), the tip target, the hover reference (translucent, oriented), the whole tip trail, the thrust direction, and the singular direction `u_min` (green = healthy, orange = margin active, red = sigma_min < gamma), plus two text lines with what to notice and the numbers.
 
 **Experiments** (`experiments/experiments.py`):
 - (a) target out of reach (elbow singularity, persistent conflict): priority keeps the tip exact and the margin keeps `sigma_min > 0`

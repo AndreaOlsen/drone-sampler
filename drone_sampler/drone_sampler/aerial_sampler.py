@@ -30,8 +30,8 @@ LAM       = 0.1 / DT                    # tip error gain (InverseKinematics Sec.
 LAM_HOVER = 5.0                         # hover error gain
 LAM_POST  = 2.0                         # posture gain
 LAM_MARG  = 5.0                         # singularity-margin gain (3-DOF; 6-DOF: 8.0)
-EPS       = 0.08                        # damping starts when sigma < EPS ...
-GAMMA0    = 0.08                        # ... and reaches GAMMA0 at sigma = 0
+GAMMA     = 0.08                        # blending level (GeneralizedInverse Sec. 4(c): as small
+                                        # as we let a singular value go; largest gain 1/GAMMA)
 SIG_MARG  = 0.08                        # margin ramps in below 1.25 * SIG_MARG
 W_HOVER   = np.array([1, 1, 0.2, 0.02, 0.02, 1.0])   # hover rows [x y z | rot x y z]
 TILT_MAX  = 0.4                         # rad: tilt rows stiffen as the tilt nears this
@@ -140,22 +140,17 @@ def pinv(A):
     Sd = np.array([1/s if s > 1e-9 * max(1.0, S[0]) else 0.0 for s in S])
     return Vt.T @ np.diag(Sd) @ U.T
 
-def damped_inverse(A, w, rank):
-    # Damped WEIGHTED least squares: argmin |S(v - A u)|^2 + gamma^2 |u|^2, S = diag(sqrt(w)).
-    # gamma comes from sigma_r of the UNWEIGHTED A, r = min(rows, rank of the free space), so
-    # soft rows and overdetermined levels never look singular: gamma = 0 away from singularities.
+def blended_inverse(A, w):
+    # Row weights w (GeneralizedInverse Sec. 2: each row is one term of the cost), S = diag(sqrt(w)),
+    # then the explicit blending of GeneralizedInverse Sec. 1.6 on the singular values of S A:
+    #   s# = 1/s        if s >= GAMMA
+    #   s# = s/GAMMA^2  if s <  GAMMA      (so s = 0 maps to 0)
     Ainv, live = np.zeros((A.shape[1], A.shape[0])), w > 0
     if not live.any():
         return Ainv
-    S0 = np.linalg.svd(A[live], compute_uv=False)
-    smin, smax = S0[max(1, min(len(S0), rank)) - 1], S0[0]
-    gamma = 0.0
-    if smin < EPS and smax > 1e-9 * max(1.0, smax):
-        gamma = GAMMA0 * np.sqrt(1 - (smin / EPS)**2)
     sw = np.sqrt(w[live])
     U, S, Vt = np.linalg.svd(sw[:, None] * A[live], full_matrices=False)
-    tw = 1e-9 * max(1.0, S[0])
-    Sd = S / (S**2 + gamma**2) if gamma > 0 else np.where(S > tw, 1 / np.maximum(S, tw), 0.0)
+    Sd = np.where(S >= GAMMA, 1 / np.maximum(S, GAMMA), S / GAMMA**2)
     Ainv[:, live] = (Vt.T * Sd) @ U.T * sw
     return Ainv
 
@@ -355,12 +350,12 @@ class Trajectory():
 
     # Restricted task priority (GeneralizedInverse Sec. 3):
     #   u <- u + (J_k N)# (v_k - J_k u),   N <- N - (J_k N)^+ (J_k N)
-    # Damped inverses act on task velocities; the projectors N are exact (Moore-Penrose).
+    # Blended inverses act on task velocities; the projectors N are exact (Moore-Penrose).
     def solve(self, levels):
         u, N = np.zeros(self.N), np.eye(self.N)
         for J, v, w in levels:
             JN = J @ N
-            u  = u + damped_inverse(JN, w, round(np.trace(N))) @ (v - J @ u)
+            u  = u + blended_inverse(JN, w) @ (v - J @ u)
             JL = JN[w > 0]
             if JL.size:
                 N = N - pinv(JL) @ JL
@@ -470,14 +465,14 @@ def main(args=None):
             arr.append(mk(1, Marker.SPHERE, (0.15, 0.5, 0.95, 0.9), (0.045,)*3, pos=ptipd))
             arr.append(mk(2, Marker.LINE_STRIP, (0.0, 0.72, 0.58, 0.9), (0.008, 0, 0),
                           pts=self.trail))
-            # Singular direction u_min at the tip, length ~ 1/sigma_min; red below EPS.
+            # Singular direction u_min at the tip, length ~ 1/sigma_min; red below GAMMA.
             # The SVD fixes u_min only up to its sign: keep the arrow's sign continuous,
             # otherwise it flips up/down between frames although the arm moves smoothly.
             if self.umin is not None and umin @ self.umin < 0:
                 umin = -umin
             self.umin = umin
             L = float(np.clip(0.03 / max(sig, 1e-6), 0.12, 0.6))
-            arr.append(mk(3, Marker.ARROW, (0.93, 0.2, 0.2, 1) if sig < EPS else
+            arr.append(mk(3, Marker.ARROW, (0.93, 0.2, 0.2, 1) if sig < GAMMA else
                           (0.2, 0.85, 0.4, 1), (0.025, 0.055, 0.08), pts=[ptip, ptip + L*umin]))
             m = mk(4, Marker.TEXT_VIEW_FACING, (1, 1, 1, 1), (0, 0, 0.1), pos=pB + [0, 0, 0.5])
             m.text = "%s   sigma_min %.3f" % (phase, sig)
