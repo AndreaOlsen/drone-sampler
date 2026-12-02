@@ -185,7 +185,7 @@ class Trajectory():
 
         # Grabbing is the primary task, the hover secondary (GeneralizedInverse Sec. 4(a)).
         (J1, v1, J2, v2) = (Jtip, vtip, Jhov, vhov)
-        # Experiment base:=locked: the drone only follows its hover reference, the tip uses the
+        # Demo base:=locked: the drone only follows its hover reference, the tip uses the
         # arm's columns alone (KinematicChain Sec. 6), so the far sample stretches the arm into
         # its singularity (GeneralizedInverse Sec. 2.5): pinv fails, blending stays bounded.
         if self.base == 'locked':

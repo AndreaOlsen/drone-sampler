@@ -49,19 +49,14 @@ direction (arrow; red when sigma_min < gamma) and one text line.
 | Tasks | 1 = grab (tip position + pointing), 2 = hover, 3 = posture | GeneralizedInverse 3.1, 4(a) |
 | Posture | qdot3 = lambda (q_goal - q), also pulls away from the joint limits | GeneralizedInverse 3.3 |
 | Joint limits | read from the URDF `<limit>` tags, q clipped at the integration step | KinematicChain 3 |
-| base:=locked (experiment) | the drone only follows its hover reference; the tip uses the arm's columns alone | KinematicChain 6, GeneralizedInverse 2.5 |
+| base:=locked (demo) | the drone only follows its hover reference; the tip uses the arm's columns alone | KinematicChain 6, GeneralizedInverse 2.5 |
 | inverse:=pinv | Moore-Penrose: s# = 1/s (s > 0) | GeneralizedInverse 1.4, 1.6 |
 | inverse:=blend | explicit blending: s# = 1/s if s >= gamma, s/gamma^2 if not, gamma = 0.08 | GeneralizedInverse 1.6, 2.5, 4(c) |
 
 **What the two arguments show.** With `base:=free` the drone's six columns can always
 produce any tip velocity, so the grab Jacobian never loses rank: the tip is exact on every
-sample and the drone gives way at the far one (it dips and tilts). The experiment
+sample and the drone gives way at the far one (it dips and tilts). The demo
 `base:=locked` takes the drone out of the IK, so only the arm can reach, and the far
 sample stretches it into a singularity: Moore-Penrose asks for about 2000 rad/s (the
 joints hit their limits and the gripper goes into the ground), while blending stays at
 about 3 rad/s and the tip stops at the closest reachable point.
-
-## Contributions
-- **Andrea:** robot model (URDF/xacro), kinematics, integration.
-- **Felix:** controller (task-priority IK), singularity handling, experiments.
-- **Alya:** mission planner and minimum-movement optimization.
