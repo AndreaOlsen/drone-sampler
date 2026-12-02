@@ -22,13 +22,16 @@ Visualization Manager:
       Enabled: true
       Topic:
         Value: /samples
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
   Global Options:
     Fixed Frame: world
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 6
-      Focal Point: {X: 2, Y: 0, Z: 0.5}
+      Distance: 5
+      Focal Point: {X: 0, Y: 0, Z: 0.5}
       Pitch: 0.5
       Yaw: 3.6
 Window Geometry:
